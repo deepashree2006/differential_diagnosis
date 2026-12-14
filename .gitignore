@@ -34,9 +34,15 @@ junit-report.xml
 data/
 data sets/*
 !data sets/mappings/
+!data sets/ddxplus/
+!data sets/synthea/
 !data sets/README.md
 !data sets/real_hospital_fever_collection_template.csv
 docs/medical_history.csv
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/
 
 # OS & editor files
 .DS_Store
