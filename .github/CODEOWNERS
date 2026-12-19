@@ -1,0 +1,29 @@
+# Code Owners (docs/COLLABORATION.md §2.3)
+# Replace placeholder handles below with exact GitHub usernames for each team member.
+
+src/ingestion/      @poojithabgit
+src/graph/          @poojithabgit
+src/reasoning/      @deepashree2006 @hema
+src/planner/        @deepashree2006
+src/verifiers/      @hema
+src/imaging/        @hema
+src/orchestrator/   @kusuma
+src/api/            @kusuma
+ui/                 @kusuma
+eval/               @kusuma
+.github/            @kusuma
+src/common/         @kusuma
+eval/golden/        @kusuma @deepashree2006
+registry/           @hema
+prompts/            @hema
+docs/HAZARD-LOG.md  @kusuma @clinical-lead
+
+# Schemas: producer and consumers
+schemas/finding.schema.json          @poojithabgit @hema @deepashree2006
+schemas/verdict.schema.json          @hema @deepashree2006
+schemas/hypothesis.schema.json       @hema @deepashree2006 @kusuma
+schemas/likelihood-ratio.schema.json @deepashree2006 @hema
+schemas/claim.schema.json            @hema @deepashree2006 @kusuma
+
+# Knowledge base: clinical approval needed
+kb/                 @deepashree2006 @clinical-lead

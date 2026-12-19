@@ -21,26 +21,26 @@
 
 models:
 
-  - id: llm-proposer-<short-name>
+  - id: llm-proposer-qwen25-7b
     role: proposer
     status: candidate
-    family: <model family, e.g. the developer's model line>
-    name: <exact model name>
-    version: <exact version or revision>
-    source_url: <official download page>
+    family: Qwen2.5
+    name: Qwen/Qwen2.5-7B-Instruct
+    version: <pin exact HuggingFace commit/tag on Phase 2 download>
+    source_url: https://huggingface.co/Qwen/Qwen2.5-7B-Instruct
     licence:
-      name: <licence name>
-      url: <licence text URL>
-      allows_clinical_research_use: <yes / no / unclear>
-      reviewed_by: <name>
+      name: Apache-2.0
+      url: https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/main/LICENSE
+      allows_clinical_research_use: yes
+      reviewed_by: <verify full licence text at Phase 2 download>
       reviewed_on: <YYYY-MM-DD>
     files:
       location: <path or bucket inside the trust boundary>
-      sha256: <checksum of each file, or of the archive>
+      sha256: <record checksum on Phase 2 download>
     serving:
-      server: <serving tool and version>
-      hardware: <GPU type and memory>
-      context_length: <tokens>
+      server: vLLM (inside hospital trust boundary)
+      hardware: 1x GPU >= 16 GB VRAM (FP16) or >= 8 GB VRAM (4-bit)
+      context_length: 32768
     prompts:
       - id: proposer
         version: <e.g. v1>
@@ -50,35 +50,35 @@ models:
         path: prompts/devils-advocate/<version>.md
     intended_use: "Proposes candidate diagnoses and finding-disease claims. Never writes probabilities."
     known_limits:
-      - <e.g. weaker on rare tropical diseases in our tests>
+      - <evaluate on Indian acute fever dev set in Phase 2>
     validation:
       report: <link to evaluation report>
       date: <YYYY-MM-DD>
     deployed_on: null
     retired_on: null
-    decision_record: docs/decisions/<00NN>-llm-choice.md
+    decision_record: docs/decisions/0002-llm-shortlist.md
     owner: Hema
 
-  - id: llm-judge-<short-name>
+  - id: llm-judge-mistral-7b-v03
     role: judge
     status: candidate
-    family: <must be a DIFFERENT family from the proposer (docs/08)>
-    name: <exact model name>
-    version: <exact version or revision>
-    source_url: <official download page>
+    family: Mistral
+    name: mistralai/Mistral-7B-Instruct-v0.3
+    version: <pin exact HuggingFace commit/tag on Phase 2 download>
+    source_url: https://huggingface.co/mistralai/Mistral-7B-Instruct-v0.3
     licence:
-      name: <licence name>
-      url: <licence text URL>
-      allows_clinical_research_use: <yes / no / unclear>
-      reviewed_by: <name>
+      name: Apache-2.0
+      url: https://choosealicense.com/licenses/apache-2.0/
+      allows_clinical_research_use: yes
+      reviewed_by: <verify full licence text at Phase 2 download>
       reviewed_on: <YYYY-MM-DD>
     files:
       location: <path inside the trust boundary>
-      sha256: <checksum>
+      sha256: <record checksum on Phase 2 download>
     serving:
-      server: <serving tool and version>
-      hardware: <GPU type and memory>
-      context_length: <tokens>
+      server: vLLM (inside hospital trust boundary)
+      hardware: 1x GPU >= 16 GB VRAM (FP16) or >= 8 GB VRAM (4-bit)
+      context_length: 32768
     prompts:
       - id: citation-entailment
         version: <e.g. v1>
@@ -93,7 +93,7 @@ models:
       date: <YYYY-MM-DD>
     deployed_on: null
     retired_on: null
-    decision_record: docs/decisions/<00NN>-llm-choice.md
+    decision_record: docs/decisions/0002-llm-shortlist.md
     owner: Hema
 
   - id: asr-<short-name>

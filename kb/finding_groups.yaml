@@ -1,0 +1,82 @@
+# Finding Groups for Correlated Evidence (docs/05-knowledge-base.md & docs/07-reasoning-and-scoring.md B3)
+# Correlated findings in the same group must NOT be multiplied independently by naive Bayes.
+# Rule: use the combined group LR if `is_group_combined: true` exists in likelihood_ratios.yaml;
+# otherwise take only the single strongest LR in the group.
+
+version: "kb-0.1"
+review_status: "NEEDS_CLINICAL_REVIEW"
+
+groups:
+  - group_id: "malaria_rdt"
+    description: "Malaria rapid diagnostic test antigen assays (HRP2 and pLDH) performed on the same specimen."
+    target_conditions: ["cond-malaria", "cond-severe-malaria"]
+    member_findings:
+      - "LAB-MALARIA-HRP2-RDT"
+      - "LAB-MALARIA-PLDH-RDT"
+      - "LAB-MALARIA-PV-CARESTART"
+    combined_lr_available: false
+    rule: "max_single_lr"
+    notes: "Referenced by lr-0002, lr-0003, lr-0004 in kb/evidence/likelihood_ratios.yaml."
+
+  - group_id: "typhoid_rdt"
+    description: "Serological rapid diagnostic tests for Salmonella enterica serovar Typhi."
+    target_conditions: ["cond-typhoid"]
+    member_findings:
+      - "LAB-TYPHOID-TYPHIDOT"
+      - "LAB-TYPHOID-TUBEX"
+    combined_lr_available: false
+    rule: "max_single_lr"
+    notes: "Referenced by lr-0005, lr-0006 in kb/evidence/likelihood_ratios.yaml."
+
+  - group_id: "uti_lower_symptoms"
+    description: "Correlated lower urinary tract symptoms (dysuria, frequency, urgency, suprapubic pain)."
+    target_conditions: ["cond-uti"]
+    member_findings:
+      - "SYM-DYSURIA"
+      - "SYM-URINARY-FREQUENCY"
+      - "SYM-URINARY-URGENCY"
+      - "SYM-SUPRAPUBIC-PAIN"
+    combined_lr_available: false
+    rule: "max_single_lr"
+    notes: "Referenced by lr-0008, lr-0009, lr-0010, lr-0013 in kb/evidence/likelihood_ratios.yaml."
+
+  - group_id: "uti_dipstick"
+    description: "Urine dipstick and urinalysis leukocyte esterase / nitrite combinations."
+    target_conditions: ["cond-uti"]
+    member_findings:
+      - "LAB-URINE-DIPSTICK-LE1-OR-NIT"
+      - "LAB-URINE-DIPSTICK-HIGH-THRESHOLD"
+      - "LAB-URINALYSIS-PATHOLOGICAL"
+    combined_lr_available: false
+    rule: "max_single_lr"
+    notes: "Referenced by lr-0022, lr-0023, lr-0024 in kb/evidence/likelihood_ratios.yaml."
+
+  - group_id: "tb_naat"
+    description: "Sputum nucleic acid amplification / microscopy tests for pulmonary tuberculosis."
+    target_conditions: ["cond-tuberculosis"]
+    member_findings:
+      - "LAB-TB-XPERT-ULTRA"
+      - "LAB-TB-SMEAR-MICROSCOPY"
+    combined_lr_available: false
+    rule: "max_single_lr"
+    notes: "Referenced by lr-0015 in kb/evidence/likelihood_ratios.yaml."
+
+  - group_id: "cap_ruleout_vitals"
+    description: "Normal vital signs rule-out cluster for community-acquired pneumonia."
+    target_conditions: ["cond-cap"]
+    member_findings:
+      - "VITALS-ALL-NORMAL-CAP-RULEOUT"
+      - "VITALS-FEVER-PLUS-TACHYCARDIA-OR-TACHYPNEA"
+    combined_lr_available: false
+    rule: "max_single_lr"
+    notes: "Referenced by lr-0020, lr-0021 in kb/evidence/likelihood_ratios.yaml."
+
+  - group_id: "cbc_dengue_pattern"
+    description: "Correlated CBC cytopenia pattern (thrombocytopenia + leukopenia) in acute dengue."
+    target_conditions: ["cond-dengue", "cond-severe-dengue"]
+    member_findings:
+      - "LAB-THROMBOCYTOPENIA"
+      - "LAB-LEUKOPENIA"
+    combined_lr_available: false
+    rule: "combined_if_available_else_max_single_lr"
+    notes: "Pattern defined in docs/05-knowledge-base.md and eval/golden/worked-example.json; empirical combined LR pending extraction in kb/evidence/missing_lr_gaps.yaml."

@@ -162,9 +162,32 @@ Full audit details and handover commands live in [docs/DATA_INGESTION_AUDIT.md](
 - **Idempotency & recovery:** `INSERT OR IGNORE` over `(source_dataset, data_type, original_record_id)` produces `0` duplicate inserts on repeat runs; `run_ddxplus_split_batches` supports `on_batch_error="record_and_continue"` and `offset`-based batch recovery.
 - **Case Graph isolation & trust preservation:** `IngestionGraphAdapter` preserves source provenance, review status (`PENDING_CLINICIAN_REVIEW`), and trust tier (`T6` synthetic), blocks `REJECTED`/`QUARANTINED` records, and blocks `ddxplus_train` from entering clinical Case Graphs by default (`allow_ddxplus_train_in_case_graph=False`).
 
-### Verification Results
-- **Pytest (non-API suites):** `77 passed, 5 skipped, 0 failed` (`tests/ingestion`, `tests/graph`, `tests/orchestrator`, `tests/reasoning`, `tests/safety`, `tests/verifiers`).
-- **Pytest (API suite):** `6 passed, 0 failed, 0 skipped` (`tests/api/test_api_priority1.py`).
-- **Combined test total:** `83 passed, 5 skipped, 0 failed`.
+### Phase 0 Quickstart (HAPI FHIR, Notebooks & Local Checks)
+
+1. **Install Python 3.12 environment and tools:**
+   ```bash
+   python3.12 -m venv .venv
+   source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
+   pip install --upgrade pip
+   pip install -e ".[dev]"
+   ```
+2. **Start HAPI FHIR R4 in Docker and read back a Synthea patient:**
+   ```bash
+   docker compose up -d
+   # Once http://localhost:8080/fhir/metadata returns HTTP 200 and Synthea bundles are loaded:
+   python scripts/read_fhir_patient.py
+   ```
+3. **Run Phase 0 notebooks:**
+   - [`notebooks/worked_example.ipynb`](notebooks/worked_example.ipynb) — recomputes `eval/golden/worked-example.json`
+   - [`notebooks/ddxplus_exploration.ipynb`](notebooks/ddxplus_exploration.ipynb) — explores DDXPlus conditions and evidence types (summary in [`docs/ddxplus-summary.md`](docs/ddxplus-summary.md))
+4. **Run lint and tests locally:**
+   ```bash
+   python -m ruff check .
+   python -m pytest -v
+   ```
+
+### Verification Results (Prior Ingestion & Core Suite Run)
+- **Pytest (core suites):** `77 passed, 5 skipped, 0 failed` (`tests/ingestion`, `tests/graph`, `tests/orchestrator`, `tests/reasoning`, `tests/safety`, `tests/verifiers`).
 - **Ruff lint:** `python -m ruff check --no-cache .` passed (`All checks passed!`).
 - **Skipped tests note:** The `5` skipped tests require live external PostgreSQL (`4` tests in `tests/graph/test_postgres_case_graph.py`) or live HAPI FHIR R4 (`1` test in `tests/ingestion/test_fhir_ingester.py`) servers and were not executed against live external services.
+- **Not yet implemented (Phase 1 remaining):** `src/planner/`, `src/api/`, `tests/api/`, and `ui/`.
