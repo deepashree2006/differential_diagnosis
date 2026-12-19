@@ -1,0 +1,9 @@
+condition_id: ddx-guillain-barr-syndrome
+condition_identification:
+  condition_name: "Guillain-Barr\xE9 syndrome"
+  icd10_code: G61.0
+  standard_terminology:
+    snomed_ct: ddx-guillain-barr-syndrome
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

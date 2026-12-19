@@ -1,0 +1,9 @@
+condition_id: ddx-gerd
+condition_identification:
+  condition_name: GERD
+  icd10_code: K21
+  standard_terminology:
+    snomed_ct: ddx-gerd
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

@@ -1,0 +1,9 @@
+condition_id: ddx-spontaneous-rib-fracture
+condition_identification:
+  condition_name: Spontaneous rib fracture
+  icd10_code: S22.9
+  standard_terminology:
+    snomed_ct: ddx-spontaneous-rib-fracture
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

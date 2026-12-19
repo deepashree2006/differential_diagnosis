@@ -1,0 +1,9 @@
+condition_id: ddx-larygospasm
+condition_identification:
+  condition_name: Larygospasm
+  icd10_code: J38.5
+  standard_terminology:
+    snomed_ct: ddx-larygospasm
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

@@ -1,0 +1,9 @@
+condition_id: ddx-stable-angina
+condition_identification:
+  condition_name: Stable angina
+  icd10_code: I20.9
+  standard_terminology:
+    snomed_ct: ddx-stable-angina
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

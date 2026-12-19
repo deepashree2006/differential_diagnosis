@@ -1,0 +1,9 @@
+condition_id: ddx-pulmonary-embolism
+condition_identification:
+  condition_name: Pulmonary embolism
+  icd10_code: i26
+  standard_terminology:
+    snomed_ct: ddx-pulmonary-embolism
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

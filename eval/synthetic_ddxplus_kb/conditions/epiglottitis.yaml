@@ -1,0 +1,9 @@
+condition_id: ddx-epiglottitis
+condition_identification:
+  condition_name: Epiglottitis
+  icd10_code: J05.1
+  standard_terminology:
+    snomed_ct: ddx-epiglottitis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

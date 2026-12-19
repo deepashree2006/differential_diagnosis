@@ -1,0 +1,9 @@
+condition_id: ddx-anemia
+condition_identification:
+  condition_name: Anemia
+  icd10_code: D64.9
+  standard_terminology:
+    snomed_ct: ddx-anemia
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

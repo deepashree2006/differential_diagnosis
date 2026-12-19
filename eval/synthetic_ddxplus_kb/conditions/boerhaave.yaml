@@ -1,0 +1,9 @@
+condition_id: ddx-boerhaave
+condition_identification:
+  condition_name: Boerhaave
+  icd10_code: K22.3
+  standard_terminology:
+    snomed_ct: ddx-boerhaave
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

@@ -1,0 +1,9 @@
+condition_id: ddx-spontaneous-pneumothorax
+condition_identification:
+  condition_name: Spontaneous pneumothorax
+  icd10_code: J93
+  standard_terminology:
+    snomed_ct: ddx-spontaneous-pneumothorax
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

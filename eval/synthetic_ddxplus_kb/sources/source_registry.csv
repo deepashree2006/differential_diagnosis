@@ -1,0 +1,2 @@
+source_id,title,organization_or_authors,publication_year,url_or_doi,population_studied,verification_status
+SRC-SYNTHETIC-DDXPLUS-TRAIN,DDXPlus Synthetic Train Slice,Mila / DDXPlus,2022,10.6084/m9.figshare.22687585,Synthetic adult patients (train split only),SYNTHETIC_BENCHMARK_ONLY

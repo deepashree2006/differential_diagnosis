@@ -1,0 +1,9 @@
+condition_id: ddx-myasthenia-gravis
+condition_identification:
+  condition_name: Myasthenia gravis
+  icd10_code: G70.0
+  standard_terminology:
+    snomed_ct: ddx-myasthenia-gravis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

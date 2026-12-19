@@ -1,0 +1,9 @@
+condition_id: ddx-myocarditis
+condition_identification:
+  condition_name: Myocarditis
+  icd10_code: I51.4
+  standard_terminology:
+    snomed_ct: ddx-myocarditis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

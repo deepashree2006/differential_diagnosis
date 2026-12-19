@@ -62,6 +62,16 @@ class KnowledgeBase:
         self._priors = list(priors)
         self._lrs = list(likelihood_ratios)
         self._sources = dict(sources or {})
+        self._lrs_by_finding: dict[tuple[str, str], list[KBLikelihoodRatio]] = {}
+        self._combined_lrs_by_group: dict[str, list[KBLikelihoodRatio]] = {}
+        for lr in self._lrs:
+            if lr.is_group_combined:
+                if lr.finding_group:
+                    self._combined_lrs_by_group.setdefault(lr.finding_group, []).append(lr)
+            else:
+                self._lrs_by_finding.setdefault(
+                    (lr.finding.system, lr.finding.code), []
+                ).append(lr)
 
     @classmethod
     def from_fixtures(
@@ -316,13 +326,14 @@ class KnowledgeBase:
             target_codes.add(cond.condition_id)
             target_codes.add(cond.snomed_ct)
 
+        bucket = self._lrs_by_finding.get((concept.system, concept.code))
+        if not bucket:
+            return []
         matches: list[KBLikelihoodRatio] = []
-        for lr in self._lrs:
-            if lr.is_group_combined:
-                continue
-            if lr.disease.code in target_codes or (cond and lr.disease.display.lower() == cond.name.lower()):
-                if lr.finding.system == concept.system and lr.finding.code == concept.code:
-                    matches.append(lr)
+        cond_lower = cond.name.lower() if cond else None
+        for lr in bucket:
+            if lr.disease.code in target_codes or (cond_lower and lr.disease.display.lower() == cond_lower):
+                matches.append(lr)
         return matches
 
     def find_combined_group_lr(
@@ -331,17 +342,17 @@ class KnowledgeBase:
         finding_group: str,
     ) -> KBLikelihoodRatio | None:
         """Return an explicit combined-pattern LR entry (`is_group_combined=True`) if present."""
+        bucket = self._combined_lrs_by_group.get(finding_group)
+        if not bucket:
+            return None
         cond = self.get_condition(condition_identifier)
         target_codes = {condition_identifier}
         if cond is not None:
             target_codes.add(cond.condition_id)
             target_codes.add(cond.snomed_ct)
 
-        for lr in self._lrs:
-            if (
-                lr.is_group_combined
-                and lr.finding_group == finding_group
-                and (lr.disease.code in target_codes or (cond and lr.disease.display.lower() == cond.name.lower()))
-            ):
+        cond_lower = cond.name.lower() if cond else None
+        for lr in bucket:
+            if lr.disease.code in target_codes or (cond_lower and lr.disease.display.lower() == cond_lower):
                 return lr
         return None

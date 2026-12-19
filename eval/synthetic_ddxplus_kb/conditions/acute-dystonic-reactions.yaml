@@ -1,0 +1,9 @@
+condition_id: ddx-acute-dystonic-reactions
+condition_identification:
+  condition_name: Acute dystonic reactions
+  icd10_code: G24.02
+  standard_terminology:
+    snomed_ct: ddx-acute-dystonic-reactions
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

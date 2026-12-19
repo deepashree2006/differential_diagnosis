@@ -1,0 +1,9 @@
+condition_id: ddx-acute-rhinosinusitis
+condition_identification:
+  condition_name: Acute rhinosinusitis
+  icd10_code: j01
+  standard_terminology:
+    snomed_ct: ddx-acute-rhinosinusitis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

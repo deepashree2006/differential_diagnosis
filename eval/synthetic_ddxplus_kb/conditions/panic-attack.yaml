@@ -1,0 +1,9 @@
+condition_id: ddx-panic-attack
+condition_identification:
+  condition_name: Panic attack
+  icd10_code: f41
+  standard_terminology:
+    snomed_ct: ddx-panic-attack
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

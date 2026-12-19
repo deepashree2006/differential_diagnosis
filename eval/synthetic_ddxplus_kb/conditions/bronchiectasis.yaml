@@ -1,0 +1,9 @@
+condition_id: ddx-bronchiectasis
+condition_identification:
+  condition_name: Bronchiectasis
+  icd10_code: J47
+  standard_terminology:
+    snomed_ct: ddx-bronchiectasis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

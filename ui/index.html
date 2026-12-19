@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedAgents — Clinician Decision Support (Phase 1)</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --surface: #ffffff;
+      --border: #d8e0ea;
+      --text: #152232;
+      --muted: #5a6b80;
+      --primary: #1d4ed8;
+      --danger-bg: #fef2f2;
+      --danger-border: #dc2626;
+      --danger-text: #991b1b;
+      --warn-bg: #fffbeb;
+      --warn-border: #d97706;
+      --warn-text: #92400e;
+      --ok-bg: #ecfdf5;
+      --ok-border: #059669;
+      --ok-text: #065f46;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 14px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; font-weight: 600; }
+    .subtitle { font-size: 0.82rem; color: #94a3b8; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+    button:hover { opacity: 0.92; }
+    main { max-width: 1080px; margin: 20px auto; padding: 0 16px 48px; }
+    .banner {
+      padding: 12px 16px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-weight: 600;
+      border-left: 5px solid var(--danger-border);
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
+    .disclaimer {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e3a8a;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 0.83rem;
+      margin-bottom: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 0.98rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+    }
+    .context-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 0.9rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+    .band-High { background: #fee2e2; color: #991b1b; }
+    .band-Moderate { background: #fef3c7; color: #92400e; }
+    .band-Low { background: #e0f2fe; color: #075985; }
+    .band-Very { background: #f1f5f9; color: #475569; }
+    .mnm-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+    }
+    .mnm-item {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      background: #fafafa;
+    }
+    .mnm-active { border-left: 4px solid var(--warn-border); background: var(--warn-bg); }
+    .mnm-ruled { border-left: 4px solid var(--ok-border); background: var(--ok-bg); }
+    .diff-row {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .diff-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .why-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border-radius: 6px;
+      border: 1px solid #e2e8f0;
+      font-size: 0.86rem;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; margin-top: 6px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+    th { color: var(--muted); font-weight: 600; }
+    .warn-list li { margin-bottom: 4px; color: var(--warn-text); font-size: 0.88rem; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 3px; }
+    input, select {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      font-size: 0.86rem;
+    }
+    .hidden { display: none; }
+    .decision-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>MedAgents — Differential Diagnosis Decision Support</h1>
+      <div class="subtitle">Phase 1 Minimal Clinician Screen · Research / Decision-Support Only</div>
+    </div>
+    <div class="toolbar">
+      <button class="primary" onclick="loadWorkedExample(1)">Worked Example (Round 1)</button>
+      <button class="primary" onclick="loadWorkedExample(2)">Worked Example (Outer Round 2)</button>
+      <button onclick="toggleNewEncounter()">+ New Encounter</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="disclaimer">
+      <strong>Safety Notice:</strong> Decision-support only — never makes a final diagnosis, orders tests, or prescribes drugs. Probabilities come from KB likelihood ratios and Bayes' rule, not from an LLM.
+    </div>
+
+    <div id="new-encounter-card" class="card hidden">
+      <h2>Create New Synthetic Encounter</h2>
+      <div class="form-grid">
+        <div><label>Patient ID</label><input id="f-pid" value="P-NEW-001" /></div>
+        <div><label>Age (years &ge; 18)</label><input id="f-age" type="number" value="32" min="18" /></div>
+        <div><label>Sex</label><select id="f-sex"><option value="M">M</option><option value="F">F</option></select></div>
+        <div><label>Illness Day</label><input id="f-day" type="number" value="4" min="1" /></div>
+        <div><label>Temp (&deg;C)</label><input id="f-temp" type="number" step="0.1" value="39.1" /></div>
+        <div><label>Systolic BP (mmHg)</label><input id="f-sbp" type="number" value="112" /></div>
+        <div><label>Platelets (10^3/uL)</label><input id="f-plt" type="number" value="85" /></div>
+        <div><label>Platelets Trust Tier</label><select id="f-plt-tier"><option value="T6">T6 (Unconfirmed OCR)</option><option value="T4">T4 (Confirmed OCR)</option></select></div>
+      </div>
+      <button class="primary" onclick="submitNewEncounter()">Run Orchestrator</button>
+    </div>
+
+    <div id="escalation-banner" class="banner hidden"></div>
+
+    <div class="card">
+      <h2>Patient Context &amp; Run State</h2>
+      <div id="context-bar" class="context-bar">Loading worked example...</div>
+    </div>
+
+    <div id="cp1-card" class="card hidden">
+      <h2>Human Checkpoint 1 — Unconfirmed Facts (T6)</h2>
+      <p style="font-size:0.86rem;color:var(--muted);margin-top:0;">
+        T6 facts are shown here and <strong>do not move probabilities</strong> until confirmed.
+      </p>
+      <div id="cp1-list"></div>
+      <button class="primary" style="margin-top:10px;" onclick="confirmCheckpoint1()">Confirm All T6 Facts &amp; Score</button>
+    </div>
+
+    <div class="card">
+      <h2>Must-Not-Miss Panel (Never Dropped Until Ruled Out)</h2>
+      <div id="mnm-grid" class="mnm-grid"></div>
+    </div>
+
+    <div class="card">
+      <h2>Ranked Differential Diagnosis (Probability Bands)</h2>
+      <div id="differential-list"></div>
+      <div id="also-consider" style="margin-top:12px;font-size:0.87rem;color:var(--muted);"></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Recommended Next Steps</h2>
+        <div id="next-steps" style="font-size:0.88rem;"></div>
+      </div>
+      <div class="card">
+        <h2>Data Warnings &amp; Provenance</h2>
+        <ul id="data-warnings" class="warn-list"></ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Human Checkpoint 2 — Clinician Decision</h2>
+      <div class="decision-bar">
+        <select id="dec-reason" style="width:220px;">
+          <option value="clinical_judgement">clinical_judgement</option>
+          <option value="data_wrong">data_wrong</option>
+          <option value="missing_context">missing_context</option>
+          <option value="test_unavailable">test_unavailable</option>
+          <option value="patient_preference">patient_preference</option>
+          <option value="kb_error">kb_error</option>
+          <option value="other">other</option>
+        </select>
+        <input id="dec-notes" placeholder="Optional clinical rationale note..." style="flex:1;min-width:200px;" />
+        <button class="primary" onclick="sendDecision('accept')">Accept</button>
+        <button onclick="sendDecision('modify')">Modify</button>
+        <button class="danger" onclick="sendDecision('reject')">Reject</button>
+      </div>
+      <div id="decision-status" style="margin-top:8px;font-size:0.84rem;color:var(--ok-text);"></div>
+    </div>
+  </main>
+
+  <script>
+    let currentData = null;
+
+    function toggleNewEncounter() {
+      document.getElementById("new-encounter-card").classList.toggle("hidden");
+    }
+
+    async function loadWorkedExample(roundNum) {
+      const resp = await fetch(`/api/demo/worked-example?round=${roundNum}`);
+      currentData = await resp.json();
+      render(currentData);
+    }
+
+    async function submitNewEncounter() {
+      const pltTier = document.getElementById("f-plt-tier").value;
+      const body = {
+        patient_id: document.getElementById("f-pid").value,
+        age_years: Number(document.getElementById("f-age").value),
+        sex: document.getElementById("f-sex").value,
+        illness_day: Number(document.getElementById("f-day").value),
+        temperature_c: Number(document.getElementById("f-temp").value),
+        systolic_bp_mmhg: Number(document.getElementById("f-sbp").value),
+        symptoms: [
+          { system: "SNOMED-CT", code: "398057008", display: "Retro-orbital pain", assertion: "present", trust_tier: "T1" },
+          { system: "LOCAL", code: "EXP-PADDY", display: "Paddy field work", assertion: "present", trust_tier: "T1" }
+        ],
+        labs: [
+          { loinc_code: "777-3", display: "Platelets", value: Number(document.getElementById("f-plt").value), unit: "10*3/uL", flag: "low", trust_tier: pltTier }
+        ],
+        pause_for_checkpoint_1: true
+      };
+      const resp = await fetch("/api/encounters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      currentData = await resp.json();
+      render(currentData);
+    }
+
+    async function confirmCheckpoint1() {
+      if (!currentData) return;
+      const resp = await fetch(`/api/encounters/${currentData.encounter_id}/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clinician_id: "clin-web-01", confirm_all_pending: true })
+      });
+      currentData = await resp.json();
+      render(currentData);
+    }
+
+    async function sendDecision(action) {
+      if (!currentData) return;
+      const body = {
+        clinician_id: "clin-web-01",
+        action,
+        reason_code: document.getElementById("dec-reason").value,
+        notes: document.getElementById("dec-notes").value
+      };
+      const resp = await fetch(`/api/encounters/${currentData.encounter_id}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const rec = await resp.json();
+      document.getElementById("decision-status").textContent =
+        `Recorded: ${rec.action.toUpperCase()} (${rec.reason_code}) at ${rec.recorded_at}`;
+    }
+
+    function render(data) {
+      // Escalation banner
+      const esc = document.getElementById("escalation-banner");
+      if (data.escalation_alerts && data.escalation_alerts.length > 0) {
+        esc.classList.remove("hidden");
+        esc.textContent = "URGENT ESCALATION: " + data.escalation_alerts.join(" | ");
+      } else {
+        esc.classList.add("hidden");
+      }
+
+      // Context bar
+      const ctx = data.context || {};
+      document.getElementById("context-bar").innerHTML = `
+        <span><strong>Encounter:</strong> ${data.encounter_id}</span>
+        <span><strong>Age / Sex:</strong> ${ctx.age_years ?? "n/a"} / ${ctx.sex ?? "n/a"}</span>
+        <span><strong>Setting:</strong> ${ctx.setting ?? "OPD"} (${ctx.region ?? "india"}, ${ctx.season ?? "any"})</span>
+        <span><strong>State:</strong> ${data.state}</span>
+        <span><strong>KB:</strong> ${data.kb_version}</span>
+      `;
+
+      // Checkpoint 1 card
+      const cp1 = document.getElementById("cp1-card");
+      const pending = (data.findings || []).filter(f => f.trust_tier === "T6" && f.confirmation_status === "pending");
+      if (data.state === "CONFIRM_PAUSE" && pending.length > 0) {
+        cp1.classList.remove("hidden");
+        document.getElementById("cp1-list").innerHTML = pending
+          .map(f => `<div>• <strong>${f.display}</strong> (${f.value ?? ""} ${f.unit ?? ""}) [Tier: ${f.trust_tier}]</div>`)
+          .join("");
+      } else {
+        cp1.classList.add("hidden");
+      }
+
+      // Must-not-miss panel
+      document.getElementById("mnm-grid").innerHTML = (data.must_not_miss || []).map(m => {
+        const cls = m.status.includes("RULED_OUT") ? "mnm-ruled" : (m.status.includes("ACTIVE") || m.escalation_required ? "mnm-active" : "");
+        return `
+          <div class="mnm-item ${cls}">
+            <div style="font-weight:600;">${m.name}</div>
+            <div style="font-size:0.8rem;margin:4px 0;">Status: <strong>${m.status}</strong></div>
+            <div style="font-size:0.78rem;color:var(--muted);">Workup: ${(m.workup || []).join(", ")}</div>
+          </div>
+        `;
+      }).join("");
+
+      // Differential + "Why?" trail
+      const diffEl = document.getElementById("differential-list");
+      if (!data.differential || data.differential.length === 0) {
+        diffEl.innerHTML = `<div style="color:var(--muted);">No scored hypotheses yet (confirm pending Checkpoint 1 facts or ensure KB priors exist).</div>`;
+      } else {
+        diffEl.innerHTML = data.differential.map((h, idx) => {
+          const bandClass = "band-" + (h.band || "Very").split(" ")[0];
+          const traceRows = (h.calculation_trace || []).map(t => `
+            <tr>
+              <td>${t.step}</td>
+              <td>${t.description}</td>
+              <td>${t.lr_applied}</td>
+              <td>${t.odds_after}</td>
+              <td>${t.probability_after}</td>
+            </tr>
+          `).join("");
+          return `
+            <div class="diff-row">
+              <div class="diff-head">
+                <div>
+                  <strong>${idx + 1}. ${h.condition_name}</strong>
+                  <span class="badge ${bandClass}" style="margin-left:8px;">${h.band}</span>
+                </div>
+                <div style="font-size:0.86rem;color:var(--muted);">
+                  prior: ${h.prior_probability} &rarr; odds: ${h.posterior_odds} &rarr; <strong>p_raw: ${h.posterior_probability}</strong>
+                </div>
+              </div>
+              <details class="why-box" ${idx === 0 ? "open" : ""}>
+                <summary style="cursor:pointer;font-weight:600;">Why? (Calculation trail &amp; KB evidence, ${data.kb_version})</summary>
+                <table>
+                  <thead><tr><th>#</th><th>Evidence / Step</th><th>LR</th><th>Odds after</th><th>p_raw after</th></tr></thead>
+                  <tbody>${traceRows}</tbody>
+                </table>
+              </details>
+            </div>
+          `;
+        }).join("");
+      }
+
+      // Also consider
+      const also = data.also_consider_no_kb_data || [];
+      document.getElementById("also-consider").innerHTML = also.length
+        ? "<strong>Also consider (no KB data):</strong> " + also.map(a => `${a.condition_name} (${a.reason})`).join("; ")
+        : "";
+
+      // Next steps
+      const ns = data.recommended_next_steps || {};
+      const tests = (ns.tests || []).map(t => `<li>${t}</li>`).join("");
+      const qs = (ns.questions_or_exam || []).map(q => `<li>${q}</li>`).join("");
+      document.getElementById("next-steps").innerHTML = `
+        <strong>Tests:</strong><ul>${tests || "<li>Review clinician workup above</li>"}</ul>
+        <strong>Questions / Exam:</strong><ul>${qs || "<li>None pending</li>"}</ul>
+      `;
+
+      // Warnings
+      document.getElementById("data-warnings").innerHTML = (data.data_warnings || [])
+        .map(w => `<li>${w}</li>`)
+        .join("") || "<li>No warnings recorded.</li>";
+
+      document.getElementById("decision-status").textContent = "";
+    }
+
+    loadWorkedExample(1);
+  </script>
+</body>
+</html>

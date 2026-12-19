@@ -1,0 +1,9 @@
+condition_id: ddx-viral-pharyngitis
+condition_identification:
+  condition_name: Viral pharyngitis
+  icd10_code: J02.9
+  standard_terminology:
+    snomed_ct: ddx-viral-pharyngitis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

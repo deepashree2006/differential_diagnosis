@@ -1,0 +1,9 @@
+condition_id: ddx-scombroid-food-poisoning
+condition_identification:
+  condition_name: Scombroid food poisoning
+  icd10_code: T61.1
+  standard_terminology:
+    snomed_ct: ddx-scombroid-food-poisoning
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

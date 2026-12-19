@@ -1,0 +1,9 @@
+condition_id: ddx-pericarditis
+condition_identification:
+  condition_name: Pericarditis
+  icd10_code: I30
+  standard_terminology:
+    snomed_ct: ddx-pericarditis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

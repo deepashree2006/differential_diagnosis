@@ -1,0 +1,9 @@
+condition_id: ddx-bronchitis
+condition_identification:
+  condition_name: Bronchitis
+  icd10_code: j40
+  standard_terminology:
+    snomed_ct: ddx-bronchitis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

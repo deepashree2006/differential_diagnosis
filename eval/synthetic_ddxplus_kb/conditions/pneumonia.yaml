@@ -1,0 +1,9 @@
+condition_id: ddx-pneumonia
+condition_identification:
+  condition_name: Pneumonia
+  icd10_code: j17, j18
+  standard_terminology:
+    snomed_ct: ddx-pneumonia
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

@@ -1,0 +1,9 @@
+condition_id: ddx-pulmonary-neoplasm
+condition_identification:
+  condition_name: Pulmonary neoplasm
+  icd10_code: c34
+  standard_terminology:
+    snomed_ct: ddx-pulmonary-neoplasm
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

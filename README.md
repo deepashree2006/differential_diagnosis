@@ -180,14 +180,25 @@ Full audit details and handover commands live in [docs/DATA_INGESTION_AUDIT.md](
 3. **Run Phase 0 notebooks:**
    - [`notebooks/worked_example.ipynb`](notebooks/worked_example.ipynb) — recomputes `eval/golden/worked-example.json`
    - [`notebooks/ddxplus_exploration.ipynb`](notebooks/ddxplus_exploration.ipynb) — explores DDXPlus conditions and evidence types (summary in [`docs/ddxplus-summary.md`](docs/ddxplus-summary.md))
-4. **Run lint and tests locally:**
+4. **Run Phase 1 Eval Harness v0 (DDXPlus synthetic benchmark + golden check):**
+   ```bash
+   python scripts/run_eval_v0.py --train-limit 5000 --sample-size 100 --split validate
+   ```
+   Report output is written to [`eval/reports/eval_v0_report.md`](eval/reports/eval_v0_report.md).
+
+5. **Start the Phase 1 Clinician UI & Backend API:**
+   ```bash
+   python -m src.api.app --host 127.0.0.1 --port 8000
+   ```
+   Then open `http://127.0.0.1:8000/` to view the must-not-miss panel, ranked differential with probability bands, "Why?" calculation trail (`eval/golden/worked-example.json` Round 1 & Outer Round 2), Checkpoint 1 confirmation, and Checkpoint 2 decision capture.
+
+6. **Run lint and tests locally:**
    ```bash
    python -m ruff check .
    python -m pytest -v
    ```
 
-### Verification Results (Prior Ingestion & Core Suite Run)
-- **Pytest (core suites):** `77 passed, 5 skipped, 0 failed` (`tests/ingestion`, `tests/graph`, `tests/orchestrator`, `tests/reasoning`, `tests/safety`, `tests/verifiers`).
-- **Ruff lint:** `python -m ruff check --no-cache .` passed (`All checks passed!`).
-- **Skipped tests note:** The `5` skipped tests require live external PostgreSQL (`4` tests in `tests/graph/test_postgres_case_graph.py`) or live HAPI FHIR R4 (`1` test in `tests/ingestion/test_fhir_ingester.py`) servers and were not executed against live external services.
-- **Not yet implemented (Phase 1 remaining):** `src/planner/`, `src/api/`, `tests/api/`, and `ui/`.
+### Verification Results (Phase 1 Core + Eval + API)
+- **Eval Harness v0 (`validate`, `n=100` adults):** Top-1 `91.0%`, Top-3 `99.0%`, Top-5 `100.0%`, MRR `0.9520`, Golden Worked Example `8/8` ([eval/reports/eval_v0_report.md](eval/reports/eval_v0_report.md)).
+- **Test suites:** `tests/ingestion`, `tests/graph`, `tests/orchestrator`, `tests/reasoning`, `tests/safety`, `tests/verifiers`, `tests/eval`, and `tests/api` (live PostgreSQL & HAPI FHIR integration tests skip unless those external Docker services are running).
+- **Remaining downstream phases:** Phase 2 (`prompts/`, LLM proposer/judges), Phase 3 (unstructured NLP/OCR/ASR), Phase 4+ (`src/planner/` info-gain recommender, calibration, `src/imaging/`).

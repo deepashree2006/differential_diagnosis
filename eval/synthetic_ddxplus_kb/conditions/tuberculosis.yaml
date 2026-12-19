@@ -1,0 +1,9 @@
+condition_id: ddx-tuberculosis
+condition_identification:
+  condition_name: Tuberculosis
+  icd10_code: a15
+  standard_terminology:
+    snomed_ct: ddx-tuberculosis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

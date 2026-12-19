@@ -1,0 +1,9 @@
+condition_id: ddx-acute-otitis-media
+condition_identification:
+  condition_name: Acute otitis media
+  icd10_code: H66.90
+  standard_terminology:
+    snomed_ct: ddx-acute-otitis-media
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

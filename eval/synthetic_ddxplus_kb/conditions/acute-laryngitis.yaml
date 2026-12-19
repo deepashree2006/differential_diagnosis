@@ -1,0 +1,9 @@
+condition_id: ddx-acute-laryngitis
+condition_identification:
+  condition_name: Acute laryngitis
+  icd10_code: J04.0
+  standard_terminology:
+    snomed_ct: ddx-acute-laryngitis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

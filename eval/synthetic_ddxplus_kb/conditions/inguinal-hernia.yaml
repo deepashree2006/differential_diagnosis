@@ -1,0 +1,9 @@
+condition_id: ddx-inguinal-hernia
+condition_identification:
+  condition_name: Inguinal hernia
+  icd10_code: K40
+  standard_terminology:
+    snomed_ct: ddx-inguinal-hernia
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

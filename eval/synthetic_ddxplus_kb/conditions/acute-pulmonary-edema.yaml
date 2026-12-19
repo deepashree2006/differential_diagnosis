@@ -1,0 +1,9 @@
+condition_id: ddx-acute-pulmonary-edema
+condition_identification:
+  condition_name: Acute pulmonary edema
+  icd10_code: J81.0
+  standard_terminology:
+    snomed_ct: ddx-acute-pulmonary-edema
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

@@ -1,0 +1,9 @@
+condition_id: ddx-anaphylaxis
+condition_identification:
+  condition_name: Anaphylaxis
+  icd10_code: T78.0
+  standard_terminology:
+    snomed_ct: ddx-anaphylaxis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

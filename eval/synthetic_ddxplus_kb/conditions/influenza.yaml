@@ -1,0 +1,9 @@
+condition_id: ddx-influenza
+condition_identification:
+  condition_name: Influenza
+  icd10_code: j11.1
+  standard_terminology:
+    snomed_ct: ddx-influenza
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

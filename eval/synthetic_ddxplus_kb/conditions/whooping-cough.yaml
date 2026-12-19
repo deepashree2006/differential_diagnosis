@@ -1,0 +1,9 @@
+condition_id: ddx-whooping-cough
+condition_identification:
+  condition_name: Whooping cough
+  icd10_code: A37
+  standard_terminology:
+    snomed_ct: ddx-whooping-cough
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

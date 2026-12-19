@@ -1,0 +1,9 @@
+condition_id: ddx-pancreatic-neoplasm
+condition_identification:
+  condition_name: Pancreatic neoplasm
+  icd10_code: c25
+  standard_terminology:
+    snomed_ct: ddx-pancreatic-neoplasm
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

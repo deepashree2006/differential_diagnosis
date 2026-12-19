@@ -1,0 +1,9 @@
+condition_id: ddx-chagas
+condition_identification:
+  condition_name: Chagas
+  icd10_code: B57
+  standard_terminology:
+    snomed_ct: ddx-chagas
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

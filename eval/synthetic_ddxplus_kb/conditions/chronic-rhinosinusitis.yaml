@@ -1,0 +1,9 @@
+condition_id: ddx-chronic-rhinosinusitis
+condition_identification:
+  condition_name: Chronic rhinosinusitis
+  icd10_code: j32
+  standard_terminology:
+    snomed_ct: ddx-chronic-rhinosinusitis
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

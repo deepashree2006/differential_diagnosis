@@ -1,0 +1,9 @@
+condition_id: ddx-localized-edema
+condition_identification:
+  condition_name: Localized edema
+  icd10_code: R60.0
+  standard_terminology:
+    snomed_ct: ddx-localized-edema
+source_ids:
+- SRC-SYNTHETIC-DDXPLUS-TRAIN
+review_status: SYNTHETIC_BENCHMARK_ONLY

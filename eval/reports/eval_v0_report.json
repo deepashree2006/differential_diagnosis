@@ -1,0 +1,153 @@
+{
+  "generated_at": "2026-12-19T18:34:34.992937+00:00",
+  "split": "validate",
+  "sample_requested": 100,
+  "evaluated_cases": 100,
+  "skipped_or_failed_cases": 0,
+  "top_1_accuracy": 0.91,
+  "top_3_accuracy": 0.99,
+  "top_5_accuracy": 1.0,
+  "mrr": 0.952,
+  "golden_checks_total": 8,
+  "golden_checks_passed": 8,
+  "versions": {
+    "orchestrator": "orchestrator@0.1.0",
+    "kb": "ddxplus-synth-0.1",
+    "mnm_rules": "synthetic-ddxplus-safety-0.1",
+    "verifier": "evidence-verifier@0.1.0",
+    "bayesian": "bayesian-engine@0.1.0",
+    "safety": "mnm-safety-engine@0.1.0"
+  },
+  "sample_results": [
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-0",
+      "ground_truth_pathology": "Anemia",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Anemia",
+        "PSVT",
+        "SLE",
+        "Panic attack",
+        "Spontaneous rib fracture"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-2",
+      "ground_truth_pathology": "Influenza",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Influenza",
+        "Pneumonia",
+        "HIV (initial infection)",
+        "URTI",
+        "Acute rhinosinusitis"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-4",
+      "ground_truth_pathology": "Boerhaave",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Boerhaave",
+        "Unstable angina",
+        "Panic attack",
+        "GERD",
+        "Spontaneous rib fracture"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-5",
+      "ground_truth_pathology": "Bronchospasm / acute asthma exacerbation",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Bronchospasm / acute asthma exacerbation",
+        "Acute rhinosinusitis",
+        "Allergic sinusitis",
+        "Pulmonary neoplasm",
+        "Chronic rhinosinusitis"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-7",
+      "ground_truth_pathology": "Acute otitis media",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Acute otitis media",
+        "Acute rhinosinusitis",
+        "Pneumonia",
+        "Acute laryngitis",
+        "Influenza"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-8",
+      "ground_truth_pathology": "Pulmonary embolism",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Pulmonary embolism",
+        "Pneumonia",
+        "Pericarditis",
+        "Spontaneous pneumothorax",
+        "Spontaneous rib fracture"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-9",
+      "ground_truth_pathology": "Viral pharyngitis",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Viral pharyngitis",
+        "URTI",
+        "Anemia",
+        "Influenza",
+        "Pneumonia"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-10",
+      "ground_truth_pathology": "Myasthenia gravis",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Myasthenia gravis",
+        "Guillain-Barr\u00e9 syndrome",
+        "Epiglottitis",
+        "Anemia",
+        "Unstable angina"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-11",
+      "ground_truth_pathology": "Bronchiectasis",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "Bronchiectasis",
+        "Pneumonia",
+        "Acute rhinosinusitis",
+        "Bronchospasm / acute asthma exacerbation",
+        "Acute COPD exacerbation / infection"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    },
+    {
+      "encounter_id": "DDX-ENC-VALIDATE-12",
+      "ground_truth_pathology": "SLE",
+      "rank_of_truth": 1,
+      "top_5_predictions": [
+        "SLE",
+        "Pneumonia",
+        "Influenza",
+        "Pancreatic neoplasm",
+        "Viral pharyngitis"
+      ],
+      "terminal_state": "AWAITING_CLINICIAN_REVIEW"
+    }
+  ]
+}
