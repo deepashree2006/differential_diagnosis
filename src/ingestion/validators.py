@@ -359,14 +359,16 @@ def apply_batch_integrity_checks(
     records: list[IngestedRecord],
     *,
     reject_on_duplicate_id: bool = False,
+    duplicate_handling: str | None = None,
     known_patient_ids: set[str] | None = None,
     known_encounter_ids: set[str] | None = None,
     require_encounter_parent: bool = False,
-) -> None:
+) -> dict[str, int]:
     """Detect duplicate source record IDs and broken parent references across a batch."""
     seen_keys: dict[tuple[str, str, str], str] = {}
     batch_patients = set(known_patient_ids or ())
     batch_encounters = set(known_encounter_ids or ())
+    dup_mode = duplicate_handling or ("quarantine" if reject_on_duplicate_id else "preserve")
 
     for rec in records:
         if rec.data_type in {"patient", "fhir_patient"} and rec.patient_id:
@@ -374,14 +376,25 @@ def apply_batch_integrity_checks(
         if rec.data_type in {"encounter", "fhir_encounter"} and rec.encounter_id:
             batch_encounters.add(rec.encounter_id)
 
-    for rec in records:
+    duplicate_count = 0
+    skipped_indices: list[int] = []
+    for idx, rec in enumerate(records):
         if rec.original_record_id:
             key = (rec.source_dataset, rec.data_type, rec.original_record_id)
             if key in seen_keys:
+                duplicate_count += 1
+                if dup_mode == "skip":
+                    skipped_indices.append(idx)
+                    continue
+                is_quarantine = dup_mode == "quarantine" or reject_on_duplicate_id
                 add_issue(
                     record=rec,
-                    code="QUARANTINE_DUPLICATE_ID" if reject_on_duplicate_id else "DUPLICATE_RECORD_ID",
-                    severity=IssueSeverity.ERROR if reject_on_duplicate_id else IssueSeverity.WARNING,
+                    code="QUARANTINE_DUPLICATE_ID" if is_quarantine else "DUPLICATE_RECORD_ID",
+                    severity=(
+                        IssueSeverity.ERROR
+                        if is_quarantine
+                        else (IssueSeverity.WARNING if dup_mode in {"flag_warning", "preserve"} else IssueSeverity.INFO)
+                    ),
                     criterion="referential_integrity",
                     field="original_record_id",
                     message=f"Duplicate original_record_id '{rec.original_record_id}' (first seen in {seen_keys[key]}).",
@@ -397,7 +410,14 @@ def apply_batch_integrity_checks(
             "fhir_observation",
             "fhir_condition",
             "fhir_medication_request",
+            "fhir_medication_administration",
             "fhir_procedure",
+            "fhir_diagnostic_report",
+            "fhir_immunization",
+            "fhir_imaging_study",
+            "fhir_care_plan",
+            "fhir_care_team",
+            "fhir_document_reference",
         }:
             if rec.encounter_id and rec.encounter_id not in batch_encounters:
                 add_issue(
@@ -417,3 +437,8 @@ def apply_batch_integrity_checks(
                     field="patient_id",
                     message=f"Referenced patient_id '{rec.patient_id}' does not exist in known patient index.",
                 )
+
+    for idx in reversed(skipped_indices):
+        records.pop(idx)
+
+    return {"duplicate_count": duplicate_count, "skipped_count": len(skipped_indices)}

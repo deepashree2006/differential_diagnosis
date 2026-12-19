@@ -33,15 +33,19 @@ from src.graph.client import GraphClient
 class IngestionGraphAdapter:
     """Translates validated IngestedRecord batches into connected Case Graph nodes/edges.
 
-    Rejects REJECTED/QUARANTINED records and never fabricates missing clinical values.
+    Rejects REJECTED/QUARANTINED records, blocks DDXPlus training rows from live clinical
+    Case Graphs unless explicitly allowed, preserves synthetic markers, and never fabricates values.
     """
 
-    @staticmethod
+    def __init__(self, *, allow_ddxplus_train_in_case_graph: bool = False) -> None:
+        self.allow_ddxplus_train_in_case_graph = allow_ddxplus_train_in_case_graph
+
     def assert_valid_for_graph(
+        self,
         record: IngestedRecord,
         checkpoint_report: Checkpoint1Report | None = None,
     ) -> None:
-        """Enforce Checkpoint 1 admission rules before any Case Graph write."""
+        """Enforce Checkpoint 1 admission and dataset-isolation rules before any Case Graph write."""
         allowed = {ValidationStatus.ACCEPTED, ValidationStatus.ACCEPTED_WITH_WARNINGS}
         if record.validation_status not in allowed:
             raise InvalidGraphInputError(
@@ -54,6 +58,16 @@ class IngestionGraphAdapter:
                 raise InvalidGraphInputError(
                     f"Record '{record.ingestion_record_id}' was not cleared by Checkpoint 1 report."
                 )
+        split = record.metadata.get("split") or record.normalized_payload.get("split")
+        if (
+            not self.allow_ddxplus_train_in_case_graph
+            and record.data_type == "ddxplus_patient"
+            and split == "train"
+        ):
+            raise InvalidGraphInputError(
+                "DDXPlus 'train' split records cannot be persisted into clinical Case Graph by default; "
+                "use IngestionStagingStore or opt into isolated benchmark evaluation explicitly."
+            )
 
     def build_traceability(self, record: IngestedRecord) -> IngestedTraceability:
         """Preserve original ingestion provenance, validation status, and governance flags."""
@@ -127,7 +141,10 @@ class IngestionGraphAdapter:
 
         created: list[FindingNode] = []
         base_trace = self.build_traceability(record)
+        existing_finding_ids = {fn.id for fn in client.view().finding_nodes}
         for idx, (finding, missing_fields) in enumerate(candidates):
+            if finding.id in existing_finding_ids:
+                continue
             # Per-finding suffix ensures multi-vital rows retain distinct dedup keys.
             trace_copy = (
                 base_trace
@@ -144,6 +161,7 @@ class IngestionGraphAdapter:
                 missing_fields=missing_fields,
                 source=source_node,
             )
+            existing_finding_ids.add(finding.id)
             if missing_fields or finding.assertion == Assertion.UNKNOWN:
                 ev = client.add_evidence(
                     evidence_kind="missing_evidence",
@@ -176,8 +194,26 @@ class IngestionGraphAdapter:
             return [self._map_fhir_observation(encounter_id, record, norm)]
         if dt == "fhir_condition":
             return [self._map_fhir_condition(encounter_id, record, norm)]
+        if dt in {
+            "fhir_medication_request",
+            "fhir_medication_administration",
+            "fhir_immunization",
+        }:
+            return [self._map_fhir_coded_event(encounter_id, record, norm, FindingKind.MEDICATION_EFFECT, "fhirmed")]
+        if dt == "fhir_procedure":
+            return [self._map_fhir_coded_event(encounter_id, record, norm, FindingKind.HISTORY, "fhirproc")]
+        if dt == "fhir_diagnostic_report":
+            return [self._map_fhir_coded_event(encounter_id, record, norm, FindingKind.LAB, "fhirdr")]
+        if dt == "fhir_allergy_intolerance":
+            return [self._map_fhir_coded_event(encounter_id, record, norm, FindingKind.HISTORY, "fhirall")]
+        if dt == "fhir_imaging_study":
+            return [self._map_fhir_coded_event(encounter_id, record, norm, FindingKind.IMAGING, "fhirimg")]
         if dt == "ddxplus_patient":
             return self._map_ddxplus_patient(encounter_id, record, norm)
+        if dt == "medical_history":
+            return [self._map_history_item(encounter_id, record, norm, FindingKind.HISTORY)]
+        if dt == "medication":
+            return [self._map_history_item(encounter_id, record, norm, FindingKind.MEDICATION_EFFECT)]
         return []
 
     def _map_symptom(
@@ -196,6 +232,11 @@ class IngestionGraphAdapter:
         )
         duration = _to_float_or_none(norm.get("duration_days"))
         missing_fields = ["duration_days"] if duration is None else []
+        severity_val = _opt_str(norm.get("severity"))
+        src_type = _parse_provenance_source_type(
+            norm.get("provenance_source_type"), default=ProvenanceSourceType.INTAKE_FORM
+        )
+        speaker = _parse_speaker(norm.get("speaker"))
 
         finding = Finding(
             id=_finding_id(record, "sym"),
@@ -203,12 +244,14 @@ class IngestionGraphAdapter:
             kind=FindingKind.SYMPTOM,
             code=code,
             original_text=_opt_str(norm.get("concept")) or display,
-            value=None,
+            value=severity_val,
             duration_days=duration,
             assertion=_parse_assertion(norm.get("assertion")),
             provenance=Provenance(
                 source_id=record.provenance.source_id,
-                source_type=ProvenanceSourceType.INTAKE_FORM,
+                source_type=src_type,
+                speaker=speaker,
+                timestamp_in_source=_opt_str(norm.get("timestamp_in_source")) or record.source_timestamp,
                 extractor=f"ingestion_adapter:{record.provenance.extraction_method}",
                 method=ExtractionMethod.FIELD_MAPPING,
             ),
@@ -244,6 +287,10 @@ class IngestionGraphAdapter:
         if not _opt_str(norm.get("ucum_unit") or norm.get("unit")):
             missing_fields.append("unit")
 
+        src_type = _parse_provenance_source_type(
+            norm.get("provenance_source_type"), default=ProvenanceSourceType.LAB_LIS
+        )
+        speaker = _parse_speaker(norm.get("speaker"))
         finding = Finding(
             id=_finding_id(record, "lab"),
             encounter_id=encounter_id,
@@ -257,7 +304,9 @@ class IngestionGraphAdapter:
             assertion=Assertion.PRESENT if value is not None else Assertion.UNKNOWN,
             provenance=Provenance(
                 source_id=record.provenance.source_id,
-                source_type=ProvenanceSourceType.LAB_LIS,
+                source_type=src_type,
+                speaker=speaker,
+                timestamp_in_source=_opt_str(norm.get("observation_datetime")) or record.source_timestamp,
                 extractor=f"ingestion_adapter:{record.provenance.extraction_method}",
                 method=ExtractionMethod.FIELD_MAPPING,
             ),
@@ -375,6 +424,89 @@ class IngestionGraphAdapter:
         )
         return finding, []
 
+    def _map_fhir_coded_event(
+        self,
+        encounter_id: str,
+        record: IngestedRecord,
+        norm: dict[str, Any],
+        kind: FindingKind,
+        tag: str,
+    ) -> tuple[Finding, list[str]]:
+        coding = norm.get("coding") or {}
+        sys_raw = str(coding.get("system") or "")
+        sys_name: Any = (
+            "LOINC"
+            if "loinc" in sys_raw.lower()
+            else ("SNOMED-CT" if "snomed" in sys_raw.lower() else "LOCAL")
+        )
+        rtype = str(norm.get("resourceType") or record.data_type)
+        finding = Finding(
+            id=_finding_id(record, tag),
+            encounter_id=encounter_id,
+            kind=kind,
+            code=Concept(
+                system=sys_name,
+                code=str(coding.get("code") or f"LOCAL-{_short_hash(record.file_or_resource_id)}"),
+                display=str(coding.get("display") or rtype),
+            ),
+            value=_opt_str(norm.get("status")),
+            assertion=Assertion.PRESENT,
+            provenance=Provenance(
+                source_id=record.provenance.source_id,
+                source_type=ProvenanceSourceType.EHR_FEED,
+                fhir_resource=record.file_or_resource_id,
+                timestamp_in_source=record.source_timestamp,
+                extractor=f"ingestion_adapter:{record.provenance.extraction_method}",
+                method=ExtractionMethod.FIELD_MAPPING,
+            ),
+            trust_tier=record.provenance.trust_tier,
+            confirmation=FindingConfirmation(status=ConfirmationStatus.PENDING),
+        )
+        return finding, []
+
+    def _map_history_item(
+        self,
+        encounter_id: str,
+        record: IngestedRecord,
+        norm: dict[str, Any],
+        kind: FindingKind,
+    ) -> tuple[Finding, list[str]]:
+        label = (
+            _opt_str(norm.get("concept"))
+            or _opt_str(norm.get("medication_or_plan"))
+            or _opt_str(norm.get("past_medical_history"))
+            or "Unspecified history item"
+        )
+        category = _opt_str(norm.get("history_category")) or kind.value
+        code = Concept(
+            system="SNOMED-CT" if _opt_str(norm.get("snomed_concept_id")) else "LOCAL",
+            code=_opt_str(norm.get("snomed_concept_id")) or f"LOCAL-{_short_hash(f'{category}:{label}')}",
+            display=label,
+        )
+        src_type = _parse_provenance_source_type(
+            norm.get("provenance_source_type"), default=ProvenanceSourceType.INTAKE_FORM
+        )
+        finding = Finding(
+            id=_finding_id(record, f"hx-{category}"),
+            encounter_id=encounter_id,
+            kind=kind,
+            code=code,
+            original_text=_opt_str(norm.get("original_text")) or label,
+            value=_opt_str(norm.get("details")),
+            assertion=_parse_assertion(norm.get("assertion")) if norm.get("assertion") else Assertion.HISTORICAL,
+            provenance=Provenance(
+                source_id=record.provenance.source_id,
+                source_type=src_type,
+                speaker=_parse_speaker(norm.get("speaker")),
+                timestamp_in_source=record.source_timestamp,
+                extractor=f"ingestion_adapter:{record.provenance.extraction_method}",
+                method=ExtractionMethod.FIELD_MAPPING,
+            ),
+            trust_tier=record.provenance.trust_tier,
+            confirmation=FindingConfirmation(status=ConfirmationStatus.PENDING),
+        )
+        return finding, []
+
     def _map_ddxplus_patient(
         self,
         encounter_id: str,
@@ -414,11 +546,20 @@ def _extract_context(record: IngestedRecord) -> PatientContext:
     norm = record.normalized_payload
     if record.data_type == "ddxplus_patient":
         obs = norm.get("observed_findings") or {}
-        return PatientContext(age_years=_to_float_or_none(obs.get("age")), sex=_opt_str(obs.get("sex")))
+        split = norm.get("split") or "benchmark"
+        return PatientContext(
+            age_years=_to_float_or_none(obs.get("age")),
+            sex=_opt_str(obs.get("sex")),
+            setting=f"synthetic_ddxplus_{split}",
+        )
+    is_syn_fhir = record.data_type.startswith("fhir_") and (
+        bool(norm.get("synthetic_record")) or "synthea" in record.source_dataset.lower()
+    )
+    default_setting = "synthetic_fhir_evaluation" if is_syn_fhir else None
     return PatientContext(
         age_years=_to_float_or_none(norm.get("age_years") or norm.get("age")),
         sex=_opt_str(norm.get("sex") or norm.get("gender")),
-        setting=_opt_str(norm.get("department") or norm.get("encounter_type")),
+        setting=_opt_str(norm.get("department") or norm.get("encounter_type")) or default_setting,
         day_0_date=_opt_str(norm.get("encounter_date") or record.source_timestamp),
     )
 
@@ -429,6 +570,25 @@ def _parse_assertion(raw: Any) -> Assertion:
         return Assertion(val)
     except ValueError:
         return Assertion.UNKNOWN
+
+
+def _parse_provenance_source_type(
+    raw: Any, *, default: ProvenanceSourceType
+) -> ProvenanceSourceType:
+    val = str(raw or "").strip().lower()
+    if not val:
+        return default
+    try:
+        return ProvenanceSourceType(val)
+    except ValueError:
+        return default
+
+
+def _parse_speaker(raw: Any) -> Any:
+    val = str(raw or "").strip().lower()
+    if val in {"patient", "doctor", "nurse", "attendant", "unknown"}:
+        return val
+    return None
 
 
 def _infer_interpretation(
@@ -444,7 +604,12 @@ def _infer_interpretation(
 
 
 def _finding_id(record: IngestedRecord, tag: str) -> str:
-    digest = _short_hash(f"{record.ingestion_record_id}::{tag}")
+    anchor = (
+        f"{record.source_dataset}::{record.data_type}::{record.original_record_id}"
+        if record.original_record_id
+        else record.ingestion_record_id
+    )
+    digest = _short_hash(f"{anchor}::{tag}")
     return f"f-{digest}"
 
 

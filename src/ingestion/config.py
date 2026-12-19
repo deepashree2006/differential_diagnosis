@@ -30,13 +30,22 @@ class PlausibilityBounds(BaseModel):
 
 
 class IngestionConfig(BaseModel):
-    """Path, HTTP, and validation configuration for all MedAgents ingesters."""
+    """Path, HTTP, batch, duplicate, storage, and validation configuration for all MedAgents ingesters."""
 
     model_config = ConfigDict(extra="forbid")
 
     project_root: Path = Field(
         default_factory=lambda: Path(__file__).resolve().parents[2]
     )
+    dataset_path: Path | None = None
+    dataset_type: Literal["csv", "json", "jsonl", "fhir", "ddxplus", "kb"] | None = None
+    dataset_split: Literal["train", "validate", "test"] | None = None
+    batch_size: int = Field(default=1000, ge=1)
+    validation_mode: Literal["strict", "lenient"] = "strict"
+    duplicate_handling: Literal["preserve", "flag_warning", "quarantine", "skip"] = "preserve"
+    storage_destination: Literal["memory", "sqlite", "jsonl_export", "case_graph"] = "memory"
+    storage_path: Path | None = None
+    include_billing_fhir_resources: bool = False
     hapi_fhir_base_url: str = "http://127.0.0.1:8080/fhir"
     http_timeout_seconds: float = 10.0
     fhir_page_size: int = 50

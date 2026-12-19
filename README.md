@@ -2,7 +2,7 @@
 
 A design for software that helps a doctor build a **differential diagnosis**: a ranked list of the conditions that could explain a patient's illness, with the evidence for and against each one and the next tests worth ordering.
 
-> **Status:** design documents only. No code yet.
+> **Status:** Active implementation — **Data Ingestion Layer completed & verified** (see [docs/DATA_INGESTION_AUDIT.md](docs/DATA_INGESTION_AUDIT.md)). Other modules remain in progressive buildout.
 > **Safety:** this is a research and decision-support design. It is **not** approved for clinical use. A qualified clinician makes every decision.
 
 ![Architecture](architecture.svg)
@@ -137,3 +137,34 @@ medagents/
 | Kusuma | Orchestrator, clinician screen, evaluation, repository and release |
 
 Tasks for each person in each phase are in [docs/TEAM-PLAN.md](docs/TEAM-PLAN.md).
+
+---
+
+## Completed Module: Data Ingestion Layer
+
+Full audit details and handover commands live in [docs/DATA_INGESTION_AUDIT.md](docs/DATA_INGESTION_AUDIT.md).
+
+### DDXPlus Ingestion (`src/ingestion/ddxplus_ingester.py`)
+- **Split coverage & exact verified counts** (split-isolated, adult rule `age >= 18` rejecting pediatric rows):
+  - **Train:** `1,025,602` total (`837,465` adult `ACCEPTED_WITH_WARNINGS`, `188,137` pediatric `REJECTED`, `10,162` within-split duplicates) — persisted end-to-end in gitignored `data/runtime/ingestion_staging.sqlite3`.
+  - **Validation:** `132,448` total (`108,372` adult `ACCEPTED_WITH_WARNINGS`, `24,076` pediatric `REJECTED`, `75` within-split duplicates) — verified via in-memory SQLite staging.
+  - **Test:** `134,529` total (`109,938` adult `ACCEPTED_WITH_WARNINGS`, `24,591` pediatric `REJECTED`, `101` within-split duplicates) — verified via in-memory SQLite staging.
+- **Bounded-memory streaming & governance:** Streams ZIP archives batch-by-batch (`iter_split_batches`, `run_ddxplus_split_batches`), supports configurable `duplicate_handling` (`preserve`, `flag_warning`, `quarantine`, `skip`), preserves `PROVISIONAL` terminology mappings with `0` unknown evidence/condition codes, and retains `T6` synthetic provenance (`clinically_approved=False`).
+
+### Synthea FHIR R4 Ingestion (`src/ingestion/fhir_ingester.py`)
+- **31 FHIR bundles verified:**
+  - **Default mode (`include_billing_resources=False`):** `35,969` accepted records across `22` supported clinical and directory FHIR resource types, with `0` unresolved references.
+  - **Explicit billing exclusion:** `Claim` (`3,353`) and `ExplanationOfBenefit` (`3,353`) are skipped and explicitly reported by default.
+  - **Optional billing mode (`include_billing_resources=True`):** `42,675` total emitted records with `0` unresolved references.
+
+### Storage, Reliability & Case Graph Safety (`src/ingestion/storage.py`, `src/ingestion/pipeline.py`, `src/graph/adapter.py`)
+- **SQLite staging:** `IngestionStagingStore` uses WAL mode, bulk `executemany()` inserts, and query helpers (`count_records`, `counts_by_validation_status`, `counts_by_data_type`, `get_run_summary`).
+- **Idempotency & recovery:** `INSERT OR IGNORE` over `(source_dataset, data_type, original_record_id)` produces `0` duplicate inserts on repeat runs; `run_ddxplus_split_batches` supports `on_batch_error="record_and_continue"` and `offset`-based batch recovery.
+- **Case Graph isolation & trust preservation:** `IngestionGraphAdapter` preserves source provenance, review status (`PENDING_CLINICIAN_REVIEW`), and trust tier (`T6` synthetic), blocks `REJECTED`/`QUARANTINED` records, and blocks `ddxplus_train` from entering clinical Case Graphs by default (`allow_ddxplus_train_in_case_graph=False`).
+
+### Verification Results
+- **Pytest (non-API suites):** `77 passed, 5 skipped, 0 failed` (`tests/ingestion`, `tests/graph`, `tests/orchestrator`, `tests/reasoning`, `tests/safety`, `tests/verifiers`).
+- **Pytest (API suite):** `6 passed, 0 failed, 0 skipped` (`tests/api/test_api_priority1.py`).
+- **Combined test total:** `83 passed, 5 skipped, 0 failed`.
+- **Ruff lint:** `python -m ruff check --no-cache .` passed (`All checks passed!`).
+- **Skipped tests note:** The `5` skipped tests require live external PostgreSQL (`4` tests in `tests/graph/test_postgres_case_graph.py`) or live HAPI FHIR R4 (`1` test in `tests/ingestion/test_fhir_ingester.py`) servers and were not executed against live external services.

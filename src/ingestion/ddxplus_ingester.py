@@ -1,4 +1,4 @@
-"""DDXPlus official dataset ingester preserving split isolation and attribution."""
+"""DDXPlus official dataset ingester preserving split isolation, metadata mapping, and streaming batches."""
 
 import ast
 import csv
@@ -6,6 +6,8 @@ import hashlib
 import io
 import json
 import zipfile
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -28,6 +30,7 @@ DDXPLUS_ATTRIBUTION = (
 )
 
 SplitName = Literal["train", "validate", "test"]
+DuplicateHandlingMode = Literal["preserve", "flag_warning", "quarantine", "skip"]
 
 _SPLIT_ZIP_NAMES: dict[SplitName, str] = {
     "train": "release_train_patients.zip",
@@ -35,9 +38,27 @@ _SPLIT_ZIP_NAMES: dict[SplitName, str] = {
     "test": "release_test_patients.zip",
 }
 
+_VALID_SEX_VALUES = frozenset({"M", "F", "O", "OTHER", "UNKNOWN"})
+
+
+@dataclass(frozen=True)
+class DDXPlusBatch:
+    """One bounded-memory batch of ingested DDXPlus records plus per-batch accounting."""
+
+    split: SplitName
+    batch_index: int
+    records: list[IngestedRecord]
+    total_rows_read: int
+    duplicate_rows_in_batch: int
+    skipped_duplicates_in_batch: int
+    unknown_evidence_rows: int
+    unknown_condition_rows: int
+    adult_rows: int
+    pediatric_rows: int
+
 
 class DDXPlusIngester(BaseIngester):
-    """Ingests DDXPlus patient splits and reference metadata without merging or deduplicating splits."""
+    """Ingests DDXPlus patient splits and reference metadata without merging or leaking splits."""
 
     def load_reference_metadata(
         self,
@@ -86,7 +107,7 @@ class DDXPlusIngester(BaseIngester):
                     original_source_reference={"file_path": str(ev_path), "key": code},
                     license_name=DDXPLUS_LICENSE,
                     attribution=DDXPLUS_ATTRIBUTION,
-                    review_status=ReviewStatus.SOURCE_VERIFIED if hasattr(ReviewStatus, "SOURCE_VERIFIED") else ReviewStatus.PENDING_CLINICIAN_REVIEW,
+                    review_status=ReviewStatus.PENDING_CLINICIAN_REVIEW,
                     clinically_approved=False,
                     terminology_mapping_status=MappingStatus.PROVISIONAL,
                     trust_tier=TrustTier.T6,
@@ -124,18 +145,20 @@ class DDXPlusIngester(BaseIngester):
 
         return records, evidences, conditions
 
-    def ingest_split(
+    def iter_split_batches(
         self,
         split: SplitName,
         *,
         run_id: str,
         ddxplus_dir: Path | str | None = None,
+        batch_size: int | None = None,
         limit: int | None = None,
         offset: int = 0,
+        duplicate_handling: DuplicateHandlingMode | None = None,
         evidences_map: dict[str, Any] | None = None,
         conditions_map: dict[str, Any] | None = None,
-    ) -> list[IngestedRecord]:
-        """Ingest one isolated DDXPlus split archive, keeping labels and findings distinct."""
+    ) -> Iterator[DDXPlusBatch]:
+        """Stream one isolated DDXPlus split archive in bounded-memory batches."""
         base_dir = Path(ddxplus_dir) if ddxplus_dir else self.config.ddxplus_dir
         zip_name = _SPLIT_ZIP_NAMES.get(split)
         if not zip_name:
@@ -145,13 +168,31 @@ class DDXPlusIngester(BaseIngester):
         if not zip_path.exists():
             raise SourceUnavailableError(f"DDXPlus archive not found: {zip_path}")
 
+        effective_batch_size = batch_size or self.config.batch_size
+        if effective_batch_size < 1:
+            raise MalformedInputError(f"batch_size must be >= 1, got {effective_batch_size}.")
+        dup_mode: DuplicateHandlingMode = duplicate_handling or self.config.duplicate_handling
+
         if evidences_map is None or conditions_map is None:
             _, ev_loaded, cond_loaded = self.load_reference_metadata(base_dir, run_id=run_id)
             evidences_map = evidences_map if evidences_map is not None else ev_loaded
             conditions_map = conditions_map if conditions_map is not None else cond_loaded
 
-        records: list[IngestedRecord] = []
         seen_profile_hashes: dict[str, int] = {}
+        ev_cache: dict[str, dict[str, Any] | None] = {}
+        cond_cache: dict[str, dict[str, Any]] = {}
+        ref_date = self.clock.now().date()
+
+        batch_records: list[IngestedRecord] = []
+        batch_idx = 0
+        rows_read_in_batch = 0
+        dup_in_batch = 0
+        skipped_in_batch = 0
+        unk_ev_in_batch = 0
+        unk_cond_in_batch = 0
+        adult_in_batch = 0
+        pediatric_in_batch = 0
+        total_processed = 0
 
         try:
             with zipfile.ZipFile(zip_path, "r") as zf:
@@ -167,19 +208,62 @@ class DDXPlusIngester(BaseIngester):
                         restkey="__extra_columns__",
                         restval="__MISSING__",
                     )
-                    required_cols = {"AGE", "SEX", "PATHOLOGY", "EVIDENCES", "INITIAL_EVIDENCE", "DIFFERENTIAL_DIAGNOSIS"}
+                    required_cols = {
+                        "AGE",
+                        "SEX",
+                        "PATHOLOGY",
+                        "EVIDENCES",
+                        "INITIAL_EVIDENCE",
+                        "DIFFERENTIAL_DIAGNOSIS",
+                    }
                     if not reader.fieldnames or not required_cols.issubset(set(reader.fieldnames)):
+                        missing_cols = sorted(required_cols - set(reader.fieldnames or []))
                         raise MalformedInputError(
-                            f"DDXPlus member '{target_member}' missing required columns: {sorted(required_cols - set(reader.fieldnames or []))}."
+                            f"DDXPlus member '{target_member}' missing required columns: {missing_cols}."
                         )
 
                     for row_idx, row in enumerate(reader):
                         if row_idx < offset:
                             continue
-                        if limit is not None and len(records) >= limit:
+                        if limit is not None and total_processed >= limit:
                             break
 
-                        rec = self._build_patient_record(
+                        total_processed += 1
+                        rows_read_in_batch += 1
+
+                        profile_hash = _hash_ddxplus_profile(row)
+                        seen_count = seen_profile_hashes.get(profile_hash, 0) + 1
+                        seen_profile_hashes[profile_hash] = seen_count
+                        is_dup = seen_count > 1
+                        if is_dup:
+                            dup_in_batch += 1
+                            if dup_mode == "skip":
+                                skipped_in_batch += 1
+                                if rows_read_in_batch >= effective_batch_size:
+                                    yield DDXPlusBatch(
+                                        split=split,
+                                        batch_index=batch_idx,
+                                        records=batch_records,
+                                        total_rows_read=rows_read_in_batch,
+                                        duplicate_rows_in_batch=dup_in_batch,
+                                        skipped_duplicates_in_batch=skipped_in_batch,
+                                        unknown_evidence_rows=unk_ev_in_batch,
+                                        unknown_condition_rows=unk_cond_in_batch,
+                                        adult_rows=adult_in_batch,
+                                        pediatric_rows=pediatric_in_batch,
+                                    )
+                                    batch_idx += 1
+                                    batch_records = []
+                                    rows_read_in_batch = 0
+                                    dup_in_batch = 0
+                                    skipped_in_batch = 0
+                                    unk_ev_in_batch = 0
+                                    unk_cond_in_batch = 0
+                                    adult_in_batch = 0
+                                    pediatric_in_batch = 0
+                                continue
+
+                        rec, stats = self._build_patient_record(
                             row=row,
                             row_idx=row_idx,
                             split=split,
@@ -188,12 +272,88 @@ class DDXPlusIngester(BaseIngester):
                             run_id=run_id,
                             evidences_map=evidences_map,
                             conditions_map=conditions_map,
-                            seen_profile_hashes=seen_profile_hashes,
+                            profile_hash=profile_hash,
+                            seen_count=seen_count,
+                            duplicate_handling=dup_mode,
+                            ref_date=ref_date,
+                            ev_cache=ev_cache,
+                            cond_cache=cond_cache,
                         )
-                        records.append(rec)
+                        if stats["unknown_evidence"]:
+                            unk_ev_in_batch += 1
+                        if stats["unknown_condition"]:
+                            unk_cond_in_batch += 1
+                        if stats["is_adult"] is True:
+                            adult_in_batch += 1
+                        elif stats["is_adult"] is False:
+                            pediatric_in_batch += 1
+
+                        batch_records.append(rec)
+
+                        if rows_read_in_batch >= effective_batch_size:
+                            yield DDXPlusBatch(
+                                split=split,
+                                batch_index=batch_idx,
+                                records=batch_records,
+                                total_rows_read=rows_read_in_batch,
+                                duplicate_rows_in_batch=dup_in_batch,
+                                skipped_duplicates_in_batch=skipped_in_batch,
+                                unknown_evidence_rows=unk_ev_in_batch,
+                                unknown_condition_rows=unk_cond_in_batch,
+                                adult_rows=adult_in_batch,
+                                pediatric_rows=pediatric_in_batch,
+                            )
+                            batch_idx += 1
+                            batch_records = []
+                            rows_read_in_batch = 0
+                            dup_in_batch = 0
+                            skipped_in_batch = 0
+                            unk_ev_in_batch = 0
+                            unk_cond_in_batch = 0
+                            adult_in_batch = 0
+                            pediatric_in_batch = 0
         except zipfile.BadZipFile as exc:
             raise MalformedInputError(f"Corrupt DDXPlus ZIP '{zip_path.name}': {exc}") from exc
 
+        if rows_read_in_batch > 0:
+            yield DDXPlusBatch(
+                split=split,
+                batch_index=batch_idx,
+                records=batch_records,
+                total_rows_read=rows_read_in_batch,
+                duplicate_rows_in_batch=dup_in_batch,
+                skipped_duplicates_in_batch=skipped_in_batch,
+                unknown_evidence_rows=unk_ev_in_batch,
+                unknown_condition_rows=unk_cond_in_batch,
+                adult_rows=adult_in_batch,
+                pediatric_rows=pediatric_in_batch,
+            )
+
+    def ingest_split(
+        self,
+        split: SplitName,
+        *,
+        run_id: str,
+        ddxplus_dir: Path | str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+        duplicate_handling: DuplicateHandlingMode | None = None,
+        evidences_map: dict[str, Any] | None = None,
+        conditions_map: dict[str, Any] | None = None,
+    ) -> list[IngestedRecord]:
+        """Ingest one isolated DDXPlus split archive, keeping labels and findings distinct."""
+        records: list[IngestedRecord] = []
+        for batch in self.iter_split_batches(
+            split,
+            run_id=run_id,
+            ddxplus_dir=ddxplus_dir,
+            limit=limit,
+            offset=offset,
+            duplicate_handling=duplicate_handling,
+            evidences_map=evidences_map,
+            conditions_map=conditions_map,
+        ):
+            records.extend(batch.records)
         return records
 
     def _build_patient_record(
@@ -207,34 +367,86 @@ class DDXPlusIngester(BaseIngester):
         run_id: str,
         evidences_map: dict[str, Any],
         conditions_map: dict[str, Any],
-        seen_profile_hashes: dict[str, int],
-    ) -> IngestedRecord:
-        safe_row = {str(k): v for k, v in row.items()}
-        profile_hash = hashlib.sha256(
-            json.dumps(safe_row, sort_keys=True, ensure_ascii=True).encode("utf-8")
-        ).hexdigest()[:16]
-        seen_count = seen_profile_hashes.get(profile_hash, 0) + 1
-        seen_profile_hashes[profile_hash] = seen_count
-
+        profile_hash: str,
+        seen_count: int,
+        duplicate_handling: DuplicateHandlingMode,
+        ref_date: Any,
+        ev_cache: dict[str, dict[str, Any] | None] | None = None,
+        cond_cache: dict[str, dict[str, Any]] | None = None,
+    ) -> tuple[IngestedRecord, dict[str, Any]]:
         parsed_evidences, ev_parse_error = _safe_literal_eval(row.get("EVIDENCES"), expected_type=list)
-        parsed_diff, diff_parse_error = _safe_literal_eval(row.get("DIFFERENTIAL_DIAGNOSIS"), expected_type=list)
+        parsed_diff, diff_parse_error = _safe_literal_eval(
+            row.get("DIFFERENTIAL_DIAGNOSIS"), expected_type=list
+        )
 
-        parsed_tokens = [_parse_evidence_token(tok) for tok in (parsed_evidences or [])]
-        initial_token = _parse_evidence_token(row.get("INITIAL_EVIDENCE"))
+        def _get_enriched_ev(raw_tok: Any) -> dict[str, Any] | None:
+            if raw_tok is None:
+                return None
+            key = str(raw_tok).strip()
+            if not key:
+                return None
+            if ev_cache is not None and key in ev_cache:
+                return ev_cache[key]
+            parsed_tok = _parse_evidence_token(key)
+            enriched = _enrich_evidence_token(parsed_tok, evidences_map) if parsed_tok else None
+            if ev_cache is not None:
+                ev_cache[key] = enriched
+            return enriched
+
+        def _get_enriched_cond(cname: str) -> dict[str, Any]:
+            if cond_cache is not None and cname in cond_cache:
+                return cond_cache[cname]
+            cmeta = _enrich_condition(cname, conditions_map)
+            if cond_cache is not None:
+                cond_cache[cname] = cmeta
+            return cmeta
+
+        enriched_tokens = []
+        for raw_tok in parsed_evidences or []:
+            item = _get_enriched_ev(raw_tok)
+            if item is not None:
+                enriched_tokens.append(item)
+        enriched_initial = _get_enriched_ev(row.get("INITIAL_EVIDENCE"))
+
         pathology = (row.get("PATHOLOGY") or "").strip() or None
+        pathology_meta = _get_enriched_cond(pathology) if pathology else None
 
+        diff_mapped: list[dict[str, Any]] = []
+        unknown_diff_conditions: list[str] = []
+        if isinstance(parsed_diff, list):
+            for entry in parsed_diff:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                    cname = str(entry[0]).strip()
+                    prob = safe_float(entry[1])
+                    cmeta = _get_enriched_cond(cname)
+                    if not cmeta["mapping_found"]:
+                        unknown_diff_conditions.append(cname)
+                    diff_mapped.append(
+                        {
+                            "condition_name": cname,
+                            "probability": prob,
+                            "icd10_id": cmeta["icd10_id"],
+                            "severity": cmeta["severity"],
+                            "mapping_found": cmeta["mapping_found"],
+                        }
+                    )
+
+        sex_raw = (row.get("SEX") or "").strip() or None
         normalized = {
             "split": split,
+            "synthetic_record": True,
             "observed_findings": {
                 "age": safe_float(row.get("AGE")),
-                "sex": (row.get("SEX") or "").strip() or None,
-                "initial_evidence": initial_token,
-                "evidences": parsed_tokens,
+                "sex": sex_raw,
+                "initial_evidence": enriched_initial,
+                "evidences": enriched_tokens,
             },
             # Reference labels are kept strictly isolated from observed findings.
             "reference_labels": {
                 "pathology": pathology,
+                "pathology_metadata": pathology_meta,
                 "differential_diagnosis": parsed_diff,
+                "differential_diagnosis_mapped": diff_mapped,
             },
         }
 
@@ -253,8 +465,8 @@ class DDXPlusIngester(BaseIngester):
             source_type=SourceType.DDXPLUS,
             file_or_resource_id=f"{zip_path.name}:{member_name}#{row_idx}",
             original_record_id=original_id,
-            patient_id=None,
-            encounter_id=None,
+            patient_id=f"DDX-{split.upper()}-{row_idx}",
+            encounter_id=f"DDX-ENC-{split.upper()}-{row_idx}",
             data_type="ddxplus_patient",
             schema_name="ddxplus.patient_profile",
             schema_version="neurips-2022",
@@ -278,12 +490,25 @@ class DDXPlusIngester(BaseIngester):
             uncertainty_flags=uncertainty_flags,
             metadata={
                 "split": split,
+                "synthetic_record": True,
                 "clinical_profile_hash": profile_hash,
                 "profile_occurrence_in_batch": seen_count,
+                "evidence_count": len(enriched_tokens),
             },
         )
 
-        validate_required_fields(record, row, ("AGE", "SEX", "PATHOLOGY", "EVIDENCES", "INITIAL_EVIDENCE"))
+        validate_required_fields(
+            record, row, ("AGE", "SEX", "PATHOLOGY", "EVIDENCES", "INITIAL_EVIDENCE")
+        )
+        if sex_raw and sex_raw.upper() not in _VALID_SEX_VALUES:
+            add_issue(
+                record,
+                code="INVALID_SEX_VALUE",
+                severity=IssueSeverity.WARNING,
+                criterion="type_correctness",
+                field="SEX",
+                message=f"Unexpected DDXPlus SEX value '{sex_raw}'.",
+            )
         if "__extra_columns__" in row or any(v == "__MISSING__" for v in row.values()):
             add_issue(
                 record,
@@ -312,15 +537,17 @@ class DDXPlusIngester(BaseIngester):
             )
 
         validate_mapping_status(record, "PROVISIONAL")
-        validate_adult_age(
+        computed_age = validate_adult_age(
             record,
             age_value=row.get("AGE"),
-            reference_date=self.clock.now().date(),
+            reference_date=ref_date,
             bounds=self.config.bounds,
             enforce_adult=self.config.enforce_adult_cohort,
         )
 
+        unknown_condition = False
         if pathology and pathology not in conditions_map:
+            unknown_condition = True
             add_issue(
                 record,
                 code="UNKNOWN_DDXPLUS_PATHOLOGY",
@@ -329,12 +556,23 @@ class DDXPlusIngester(BaseIngester):
                 field="PATHOLOGY",
                 message=f"PATHOLOGY '{pathology}' missing from release_conditions.json.",
             )
+        if unknown_diff_conditions:
+            unknown_condition = True
+            add_issue(
+                record,
+                code="UNKNOWN_DDXPLUS_DIFFERENTIAL_CONDITION",
+                severity=IssueSeverity.ERROR,
+                criterion="terminology_mapping",
+                field="DIFFERENTIAL_DIAGNOSIS",
+                message=(
+                    f"Differential condition(s) missing from release_conditions.json: "
+                    f"{sorted(set(unknown_diff_conditions))[:5]}."
+                ),
+            )
 
-        unknown_ev_codes = [
-            tok["code"]
-            for tok in ([initial_token] + parsed_tokens if initial_token else parsed_tokens)
-            if tok and tok["code"] not in evidences_map
-        ]
+        all_tokens = ([enriched_initial] if enriched_initial else []) + enriched_tokens
+        unknown_ev_codes = [tok["code"] for tok in all_tokens if not tok["mapping_found"]]
+        unknown_evidence = bool(unknown_ev_codes)
         if unknown_ev_codes:
             add_issue(
                 record,
@@ -346,22 +584,132 @@ class DDXPlusIngester(BaseIngester):
             )
 
         if seen_count > 1:
-            add_issue(
-                record,
-                code="DUPLICATE_CLINICAL_PROFILE",
-                severity=IssueSeverity.INFO,
-                criterion="referential_integrity",
-                message="Exact clinical profile appears multiple times in split (preserved per audit rules).",
-            )
+            if duplicate_handling == "quarantine":
+                add_issue(
+                    record,
+                    code="QUARANTINE_DUPLICATE_PROFILE",
+                    severity=IssueSeverity.ERROR,
+                    criterion="referential_integrity",
+                    message="Duplicate clinical profile quarantined per duplicate_handling='quarantine'.",
+                )
+            elif duplicate_handling == "flag_warning":
+                add_issue(
+                    record,
+                    code="DUPLICATE_CLINICAL_PROFILE",
+                    severity=IssueSeverity.WARNING,
+                    criterion="referential_integrity",
+                    message="Exact clinical profile appears multiple times in split.",
+                )
+            else:
+                add_issue(
+                    record,
+                    code="DUPLICATE_CLINICAL_PROFILE",
+                    severity=IssueSeverity.INFO,
+                    criterion="referential_integrity",
+                    message="Exact clinical profile appears multiple times in split (preserved per audit rules).",
+                )
 
-        return record
+        is_adult: bool | None = None
+        if computed_age is not None:
+            is_adult = computed_age >= self.config.bounds.min_adult_age
+
+        return record, {
+            "unknown_evidence": unknown_evidence,
+            "unknown_condition": unknown_condition,
+            "is_adult": is_adult,
+        }
+
+
+def _hash_ddxplus_profile(row: dict[str, Any]) -> str:
+    canonical = "|".join(
+        str(row.get(col) or "")
+        for col in (
+            "AGE",
+            "SEX",
+            "PATHOLOGY",
+            "EVIDENCES",
+            "INITIAL_EVIDENCE",
+            "DIFFERENTIAL_DIAGNOSIS",
+        )
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def _enrich_condition(cond_name: str, conditions_map: dict[str, Any]) -> dict[str, Any]:
+    meta = conditions_map.get(cond_name)
+    if not isinstance(meta, dict):
+        return {
+            "condition_name": cond_name,
+            "cond_name_eng": None,
+            "icd10_id": None,
+            "severity": None,
+            "mapping_found": False,
+        }
+    return {
+        "condition_name": meta.get("condition_name") or cond_name,
+        "cond_name_eng": meta.get("cond-name-eng") or meta.get("condition_name") or cond_name,
+        "icd10_id": meta.get("icd10-id"),
+        "severity": meta.get("severity"),
+        "mapping_found": True,
+    }
+
+
+def _enrich_evidence_token(
+    tok: dict[str, str | None] | None,
+    evidences_map: dict[str, Any],
+) -> dict[str, Any] | None:
+    if tok is None:
+        return None
+    code = str(tok["code"])
+    val_code = tok.get("value_code")
+    meta = evidences_map.get(code)
+    if not isinstance(meta, dict):
+        return {
+            "raw": tok["raw"],
+            "code": code,
+            "value_code": val_code,
+            "value_label": None,
+            "evidence_name": None,
+            "question_en": None,
+            "data_type": None,
+            "is_antecedent": None,
+            "mapping_found": False,
+        }
+    val_label: str | None = None
+    if val_code is not None:
+        vm = meta.get("value_meaning") or {}
+        if isinstance(vm, dict) and val_code in vm and isinstance(vm[val_code], dict):
+            val_label = vm[val_code].get("en") or vm[val_code].get("fr")
+        else:
+            val_label = str(val_code)
+    return {
+        "raw": tok["raw"],
+        "code": code,
+        "value_code": val_code,
+        "value_label": val_label,
+        "evidence_name": meta.get("name") or code,
+        "question_en": meta.get("question_en"),
+        "data_type": meta.get("data_type"),
+        "is_antecedent": meta.get("is_antecedent"),
+        "mapping_found": True,
+    }
 
 
 def _safe_literal_eval(raw: Any, expected_type: type) -> tuple[Any, str | None]:
-    if raw is None or not str(raw).strip():
+    if raw is None:
         return None, "Empty literal expression"
+    text = str(raw).strip()
+    if not text:
+        return None, "Empty literal expression"
+    if text[0] == "[" and '"' not in text and "\\" not in text:
+        try:
+            parsed_fast = json.loads(text.replace("'", '"'))
+        except json.JSONDecodeError:
+            parsed_fast = None
+        if isinstance(parsed_fast, expected_type):
+            return parsed_fast, None
     try:
-        parsed = ast.literal_eval(str(raw))
+        parsed = ast.literal_eval(text)
     except (ValueError, SyntaxError) as exc:
         return None, str(exc)
     if not isinstance(parsed, expected_type):

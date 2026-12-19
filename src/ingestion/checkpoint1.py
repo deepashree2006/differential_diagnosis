@@ -66,31 +66,69 @@ class Checkpoint1Verifier:
         criteria: list[CriterionResult] = []
         blocking_reasons: list[str] = []
 
-        def count_issues_matching(
-            criterion_tags: set[str],
-            code_prefixes: tuple[str, ...] = (),
-        ) -> tuple[int, int]:
-            errors = 0
-            warnings = 0
-            for rec in records:
-                rec_err = any(
-                    i.severity == IssueSeverity.ERROR
-                    and (i.criterion in criterion_tags or i.code.startswith(code_prefixes))
-                    for i in rec.issues
-                )
-                rec_warn = any(
-                    i.severity == IssueSeverity.WARNING
-                    and (i.criterion in criterion_tags or i.code.startswith(code_prefixes))
-                    for i in rec.issues
-                )
-                if rec_err:
-                    errors += 1
-                elif rec_warn:
-                    warnings += 1
-            return errors, warnings
+        # Single-pass aggregation across all 9 criteria for O(N) large-batch throughput.
+        err_counts: dict[str, int] = {
+            "schema_validity": 0,
+            "completeness": 0,
+            "type_or_date": 0,
+            "referential_integrity": 0,
+            "terminology_mapping": 0,
+            "adult_cohort": 0,
+        }
+        warn_counts: dict[str, int] = {
+            "schema_validity": 0,
+            "completeness": 0,
+            "type_or_date": 0,
+            "referential_integrity": 0,
+            "terminology_mapping": 0,
+            "adult_cohort": 0,
+        }
+        prov_err = 0
+        trace_err = 0
+        unmapped_or_prov = 0
+        uncertainty_count = 0
+        decisions: dict[str, ValidationStatus] = {}
+        mapping_warn_states = {MappingStatus.PROVISIONAL, MappingStatus.UNMAPPED, MappingStatus.PENDING}
+
+        for rec in records:
+            decisions[rec.ingestion_record_id] = rec.validation_status
+            prov = rec.provenance
+            if (
+                not prov.source_dataset.strip()
+                or not prov.source_system.strip()
+                or not prov.source_id.strip()
+                or not prov.extraction_method.strip()
+            ):
+                prov_err += 1
+            if not rec.file_or_resource_id.strip() or not rec.original_source_reference:
+                trace_err += 1
+            if prov.terminology_mapping_status in mapping_warn_states:
+                unmapped_or_prov += 1
+            if prov.uncertainty_flags or not prov.clinically_approved:
+                uncertainty_count += 1
+
+            rec_err_buckets: set[str] = set()
+            rec_warn_buckets: set[str] = set()
+            for issue in rec.issues:
+                crit = issue.criterion
+                bucket: str | None = None
+                if crit in {"type_correctness", "date_consistency"}:
+                    bucket = "type_or_date"
+                elif crit in err_counts:
+                    bucket = crit
+                if bucket is None:
+                    continue
+                if issue.severity == IssueSeverity.ERROR:
+                    rec_err_buckets.add(bucket)
+                elif issue.severity == IssueSeverity.WARNING:
+                    rec_warn_buckets.add(bucket)
+            for b in rec_err_buckets:
+                err_counts[b] += 1
+            for b in rec_warn_buckets - rec_err_buckets:
+                warn_counts[b] += 1
 
         # CP1-01 Schema validity
-        schema_err, schema_warn = count_issues_matching({"schema_validity"})
+        schema_err, schema_warn = err_counts["schema_validity"], warn_counts["schema_validity"]
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-01",
@@ -105,7 +143,7 @@ class Checkpoint1Verifier:
         )
 
         # CP1-02 Completeness checks
-        comp_err, comp_warn = count_issues_matching({"completeness"})
+        comp_err, comp_warn = err_counts["completeness"], warn_counts["completeness"]
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-02",
@@ -120,7 +158,7 @@ class Checkpoint1Verifier:
         )
 
         # CP1-03 Type correctness & plausibility
-        type_err, type_warn = count_issues_matching({"type_correctness", "date_consistency"})
+        type_err, type_warn = err_counts["type_or_date"], warn_counts["type_or_date"]
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-03",
@@ -135,7 +173,7 @@ class Checkpoint1Verifier:
         )
 
         # CP1-04 Referential integrity
-        ref_err, ref_warn = count_issues_matching({"referential_integrity"})
+        ref_err, ref_warn = err_counts["referential_integrity"], warn_counts["referential_integrity"]
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-04",
@@ -150,14 +188,6 @@ class Checkpoint1Verifier:
         )
 
         # CP1-05 Provenance verification
-        prov_err = sum(
-            1
-            for r in records
-            if not r.provenance.source_dataset.strip()
-            or not r.provenance.source_system.strip()
-            or not r.provenance.source_id.strip()
-            or not r.provenance.extraction_method.strip()
-        )
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-05",
@@ -172,11 +202,6 @@ class Checkpoint1Verifier:
         )
 
         # CP1-06 Source traceability
-        trace_err = sum(
-            1
-            for r in records
-            if not r.file_or_resource_id.strip() or not r.original_source_reference
-        )
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-06",
@@ -191,13 +216,7 @@ class Checkpoint1Verifier:
         )
 
         # CP1-07 Terminology mapping status checks
-        term_err, term_warn = count_issues_matching({"terminology_mapping"})
-        unmapped_or_prov = sum(
-            1
-            for r in records
-            if r.provenance.terminology_mapping_status
-            in {MappingStatus.PROVISIONAL, MappingStatus.UNMAPPED, MappingStatus.PENDING}
-        )
+        term_err, term_warn = err_counts["terminology_mapping"], warn_counts["terminology_mapping"]
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-07",
@@ -212,7 +231,7 @@ class Checkpoint1Verifier:
         )
 
         # CP1-08 Adult cohort validation
-        adult_err, adult_warn = count_issues_matching({"adult_cohort"})
+        adult_err, adult_warn = err_counts["adult_cohort"], warn_counts["adult_cohort"]
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-08",
@@ -227,11 +246,6 @@ class Checkpoint1Verifier:
         )
 
         # CP1-09 Uncertainty & clinician-review status preservation
-        uncertainty_count = sum(
-            1
-            for r in records
-            if r.provenance.uncertainty_flags or not r.provenance.clinically_approved
-        )
         criteria.append(
             CriterionResult(
                 criterion_id="CP1-09",
@@ -259,7 +273,6 @@ class Checkpoint1Verifier:
             )
 
         passed = len(blocking_reasons) == 0 and all(c.passed for c in criteria)
-        decisions = {rec.ingestion_record_id: rec.validation_status for rec in records}
 
         return Checkpoint1Report(
             run_id=run_id,
