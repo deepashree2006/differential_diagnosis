@@ -1,12 +1,18 @@
 """Read-only Knowledge Base loader and query interface for MedAgents Bayesian scoring."""
 
+from __future__ import annotations
+
 import csv
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import jsonschema
 import yaml
+
+if TYPE_CHECKING:
+    from src.safety.kb_rules import MustNotMissRuleSet
+    from src.safety.models import MustNotMissConditionRule
 
 from src.common.errors import SchemaValidationError, SourceUnavailableError
 from src.common.models import Concept, PatientContext
@@ -15,6 +21,7 @@ from src.reasoning.models import (
     FindingGroupDefinition,
     IllnessDayWindow,
     KBLikelihoodRatio,
+    KBLocalLabRange,
     KBTestEntry,
     PriorEntry,
     SourceMetadata,
@@ -35,34 +42,18 @@ def _is_reviewed_approved(reviewed_by: list[str]) -> bool:
 def _extract_source_id(notes: str | None) -> str | None:
     if not notes:
         return None
-
-    def group_of(self, finding: Concept | str) -> str | None:
-        """Return the correlated finding group ID for a Concept or finding code, if any."""
-        code = finding.code if isinstance(finding, Concept) else str(finding)
-        return self._group_by_finding_code.get(code.strip())
-
-    def tests(self, disease: str) -> list[KBTestEntry]:
-        """Return KB test catalogue entries matching a condition ID, SNOMED code, or disease name."""
-        cond = self.get_condition(disease)
-        target_ids = {disease.strip().lower()}
-        if cond is not None:
-            target_ids.add(cond.condition_id.lower())
-            target_ids.add(cond.snomed_ct.lower())
-            target_ids.add(cond.name.lower())
-
-        return [
-            t
-            for t in self._test_entries
-            if (
-                t.target_condition_id.lower() in target_ids
-                or t.target_disease.lower() in target_ids
-            )
-        ]
     for part in notes.replace(";", " ").split():
         cleaned = part.strip(",.()")
         if cleaned.startswith("SRC-"):
             return cleaned
     return None
+
+
+def _normalize_complaint(complaint: str) -> str:
+    """Normalize complaint strings into lowercase underscore-separated tokens."""
+    return "_".join(
+        complaint.strip().lower().replace("-", " ").replace("_", " ").split()
+    )
 
 
 def _opt_float(raw: str | None) -> float | None:
@@ -100,6 +91,8 @@ class KnowledgeBase:
         sources: dict[str, SourceMetadata] | None = None,
         finding_groups: list[FindingGroupDefinition] | None = None,
         test_entries: list[KBTestEntry] | None = None,
+        local_lab_ranges: list[KBLocalLabRange] | None = None,
+        must_not_miss_rules: dict[str, MustNotMissRuleSet] | None = None,
     ) -> None:
         self.version = version
         self._conditions_by_id: dict[str, ConditionDefinition] = {
@@ -117,6 +110,26 @@ class KnowledgeBase:
             for member in grp.member_findings:
                 self._group_by_finding_code.setdefault(member.strip(), grp.group_id)
         self._test_entries = list(test_entries or [])
+        self._local_lab_ranges = list(local_lab_ranges or [])
+        self._lab_ranges_by_code: dict[str, list[KBLocalLabRange]] = {}
+        for lr_range in self._local_lab_ranges:
+            if lr_range.loinc_num.strip():
+                self._lab_ranges_by_code.setdefault(lr_range.loinc_num.strip().lower(), []).append(
+                    lr_range
+                )
+            if lr_range.test_code.strip():
+                self._lab_ranges_by_code.setdefault(lr_range.test_code.strip().lower(), []).append(
+                    lr_range
+                )
+        self._must_not_miss_by_alias: dict[str, MustNotMissRuleSet] = {}
+        for alias, rule_set in (must_not_miss_rules or {}).items():
+            norm_alias = _normalize_complaint(alias)
+            if norm_alias:
+                self._must_not_miss_by_alias[norm_alias] = rule_set
+            if rule_set.presenting_complaint:
+                norm_pc = _normalize_complaint(rule_set.presenting_complaint)
+                if norm_pc:
+                    self._must_not_miss_by_alias.setdefault(norm_pc, rule_set)
         self._lrs_by_finding: dict[tuple[str, str], list[KBLikelihoodRatio]] = {}
         self._combined_lrs_by_group: dict[str, list[KBLikelihoodRatio]] = {}
         for lr in self._lrs:
@@ -141,7 +154,9 @@ class KnowledgeBase:
         priors: list[PriorEntry],
         likelihood_ratios: list[KBLikelihoodRatio],
         sources: dict[str, SourceMetadata] | None = None,
-    ) -> "KnowledgeBase":
+        local_lab_ranges: list[KBLocalLabRange] | None = None,
+        must_not_miss_rules: dict[str, MustNotMissRuleSet] | None = None,
+    ) -> KnowledgeBase:
         """Construct an in-memory KnowledgeBase strictly for deterministic synthetic tests."""
         return cls(
             version=version,
@@ -149,6 +164,8 @@ class KnowledgeBase:
             priors=priors,
             likelihood_ratios=likelihood_ratios,
             sources=sources,
+            local_lab_ranges=local_lab_ranges,
+            must_not_miss_rules=must_not_miss_rules,
         )
 
     @classmethod
@@ -158,7 +175,7 @@ class KnowledgeBase:
         *,
         schema_path: Path | str | None = None,
         version: str = "kb-0.1",
-    ) -> "KnowledgeBase":
+    ) -> KnowledgeBase:
         """Load real Fever KB YAML/CSV tables read-only with JSON Schema validation."""
         root = Path(kb_dir)
         if not root.exists():
@@ -352,6 +369,50 @@ class KnowledgeBase:
                         )
                     )
 
+        # 8. Optional local_lab_ranges.csv (strictly preserves nulls & approval status)
+        local_lab_ranges: list[KBLocalLabRange] = []
+        lab_ranges_path = root / "local_lab_ranges.csv"
+        if lab_ranges_path.exists():
+            with lab_ranges_path.open("r", encoding="utf-8-sig", newline="") as handle:
+                for row in csv.DictReader(handle):
+                    loinc_num = (row.get("loinc_num") or "").strip()
+                    if not loinc_num:
+                        continue
+                    review_status = (row.get("review_status") or "NEEDS_LOCAL_LAB_CALIBRATION").strip()
+                    local_lab_ranges.append(
+                        KBLocalLabRange(
+                            loinc_num=loinc_num,
+                            test_code=(row.get("test_code") or "").strip(),
+                            test_name=str(row.get("test_name") or loinc_num),
+                            ucum_unit=(row.get("ucum_unit") or "").strip() or None,
+                            age_band=(row.get("age_band") or "adult_ge_18").strip(),
+                            sex=(row.get("sex") or "any").strip(),
+                            ref_low=_opt_float(row.get("ref_low")),
+                            ref_high=_opt_float(row.get("ref_high")),
+                            critical_low=_opt_float(row.get("critical_low")),
+                            critical_high=_opt_float(row.get("critical_high")),
+                            source=str(row.get("source") or ""),
+                            review_status=review_status,
+                            clinically_approved=(review_status.upper() == "CLINICALLY_APPROVED"),
+                            version=str(row.get("version") or version),
+                            notes=(row.get("notes") or "").strip() or None,
+                        )
+                    )
+
+        # 9. Optional must_not_miss/*.yaml (reusing MustNotMissRuleSet.load)
+        must_not_miss_rules: dict[str, MustNotMissRuleSet] = {}
+        mnm_dir = root / "must_not_miss"
+        if mnm_dir.exists():
+            from src.safety.kb_rules import MustNotMissRuleSet
+
+            for yaml_file in sorted(mnm_dir.glob("*.yaml")):
+                rule_set = MustNotMissRuleSet.load(yaml_file)
+                must_not_miss_rules[_normalize_complaint(yaml_file.stem)] = rule_set
+                if rule_set.presenting_complaint:
+                    must_not_miss_rules[_normalize_complaint(rule_set.presenting_complaint)] = (
+                        rule_set
+                    )
+
         return cls(
             version=version,
             conditions=conditions,
@@ -360,6 +421,8 @@ class KnowledgeBase:
             sources=sources,
             finding_groups=finding_groups,
             test_entries=test_entries,
+            local_lab_ranges=local_lab_ranges,
+            must_not_miss_rules=must_not_miss_rules,
         )
 
     def list_conditions(self) -> list[ConditionDefinition]:
@@ -483,3 +546,72 @@ class KnowledgeBase:
                 or t.target_disease.lower() in target_ids
             )
         ]
+
+    def must_not_miss(self, complaint: str) -> list[MustNotMissConditionRule]:
+        """Return must-not-miss safety rules matching `complaint` via MustNotMissRuleSet."""
+        norm = _normalize_complaint(complaint)
+        if not norm:
+            return []
+
+        exact = self._must_not_miss_by_alias.get(norm)
+        if exact is not None:
+            return exact.list_rules()
+
+        query_tokens = set(norm.split("_"))
+        matched_rules: list[MustNotMissConditionRule] = []
+        seen_rule_ids: set[str] = set()
+        seen_rule_sets: set[int] = set()
+        for alias, rule_set in self._must_not_miss_by_alias.items():
+            if id(rule_set) in seen_rule_sets:
+                continue
+            alias_tokens = set(alias.split("_"))
+            if query_tokens.issubset(alias_tokens):
+                seen_rule_sets.add(id(rule_set))
+                for rule in rule_set.list_rules():
+                    if rule.condition_id not in seen_rule_ids:
+                        seen_rule_ids.add(rule.condition_id)
+                        matched_rules.append(rule)
+        return matched_rules
+
+    def lab_range(
+        self,
+        code: str,
+        *,
+        age_years: int | None = None,
+        sex: str | None = None,
+        require_approved: bool = True,
+    ) -> KBLocalLabRange | None:
+        """Return matching hospital-specific lab range entry without inventing null bounds."""
+        key = code.strip().lower()
+        if not key:
+            return None
+        candidates = self._lab_ranges_by_code.get(key, [])
+        if not candidates:
+            return None
+
+        filtered: list[KBLocalLabRange] = []
+        sex_norm = sex.strip().lower() if sex else None
+        for entry in candidates:
+            if require_approved and not entry.clinically_approved:
+                continue
+            entry_sex = entry.sex.strip().lower()
+            if entry_sex not in {"any", ""} and sex_norm and entry_sex != sex_norm:
+                continue
+            if age_years is not None and entry.age_band == "adult_ge_18" and age_years < 18:
+                continue
+            filtered.append(entry)
+
+        if not filtered:
+            return None
+
+        def _score(entry: KBLocalLabRange) -> tuple[int, int]:
+            exact_sex = int(bool(sex_norm and entry.sex.strip().lower() == sex_norm))
+            has_bounds = int(
+                any(
+                    v is not None
+                    for v in (entry.ref_low, entry.ref_high, entry.critical_low, entry.critical_high)
+                )
+            )
+            return (has_bounds, exact_sex)
+
+        return max(filtered, key=_score)

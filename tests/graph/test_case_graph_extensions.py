@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from src.common.clock import FixedClock, SequentialIdFactory
 from src.common.errors import (
@@ -415,3 +416,68 @@ def test_orchestrator_integration_persists_hypotheses_claims_verdicts_and_scores
     finally:
         graph_store.close()
         run_store.close()
+
+
+def test_hypothesis_model_and_schema_negative_validation() -> None:
+    validator = GraphSchemaValidator()
+    base = _make_hypothesis(hid="h-neg-1", enc_id="enc-neg")
+    validator.validate_hypothesis(base)
+
+    # Duplicate entries in origin must fail both Pydantic validation and JSON Schema
+    with pytest.raises(ValidationError):
+        Hypothesis(
+            id="h-dup-origin",
+            encounter_id="enc-neg",
+            name="Synthetic Dengue",
+            origin=["KB", "KB"],
+            must_not_miss=False,
+        )
+
+    with pytest.raises(ValidationError):
+        Hypothesis(
+            id="h-empty-origin",
+            encounter_id="enc-neg",
+            name="Synthetic Dengue",
+            origin=[],
+            must_not_miss=False,
+        )
+
+    # Out-of-bounds probabilities and negative round must fail
+    with pytest.raises(ValidationError):
+        Hypothesis(
+            id="h-bad-prior",
+            encounter_id="enc-neg",
+            name="Synthetic Dengue",
+            origin=["KB"],
+            must_not_miss=False,
+            prior=1.2,
+        )
+    with pytest.raises(ValidationError):
+        Hypothesis(
+            id="h-bad-round",
+            encounter_id="enc-neg",
+            name="Synthetic Dengue",
+            origin=["KB"],
+            must_not_miss=False,
+            round=-1,
+        )
+
+    # Non-positive LR in lr_trail must fail
+    with pytest.raises(ValidationError):
+        LRTrailEntry(
+            finding_or_group="Platelets",
+            lr=0.0,
+            kb_entry="lr-0001",
+            verdict_id="vd-1",
+        )
+
+    # Invalid extra properties / invalid schema payload rejected by GraphSchemaValidator
+    bad_payload = {**base.to_schema_dict(), "origin": ["KB", "KB"]}
+    with pytest.raises(SchemaValidationError):
+        validator._validate_instance(bad_payload, validator._hypothesis_schema, "Hypothesis")
+    with pytest.raises(SchemaValidationError):
+        validator._validate_instance(
+            {**base.to_schema_dict(), "band": "INVALID_BAND"},
+            validator._hypothesis_schema,
+            "Hypothesis",
+        )

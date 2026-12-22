@@ -4,8 +4,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from src.common.clock import FixedClock, SequentialIdFactory
+from src.common.errors import SchemaValidationError
 from src.common.models import (
     Concept,
     Finding,
@@ -29,6 +31,7 @@ from src.graph import GraphClient, SQLiteCaseGraphStore
 from src.reasoning import (
     BayesianReasoningEngine,
     ExclusionReason,
+    KBLikelihoodRatio,
     KnowledgeBase,
     ReasoningStatus,
 )
@@ -158,3 +161,100 @@ def test_reasoning_blocks_non_checkpoint1_finding_node_even_if_forced_into_store
         for ex in res.excluded_evidence
     )
     store.close()
+
+
+def test_kb_must_not_miss_reuses_ruleset_and_matches_complaints(project_root: Path) -> None:
+    kb = KnowledgeBase.load(
+        project_root / "kb",
+        schema_path=project_root / "schemas" / "likelihood-ratio.schema.json",
+    )
+    rules_exact = kb.must_not_miss("acute_undifferentiated_fever_adult")
+    rules_stem = kb.must_not_miss("acute_fever")
+    rules_token = kb.must_not_miss("fever")
+
+    assert [r.condition_id for r in rules_exact] == [
+        "mnm-sepsis",
+        "mnm-meningitis",
+        "mnm-severe-malaria",
+        "mnm-severe-dengue",
+    ]
+    assert [r.condition_id for r in rules_stem] == [r.condition_id for r in rules_exact]
+    assert [r.condition_id for r in rules_token] == [r.condition_id for r in rules_exact]
+    assert all(not r.clinically_approved for r in rules_exact)
+    assert all(r.alert_threshold_p_calibrated is None for r in rules_exact)
+    assert kb.must_not_miss("chest_pain") == []
+    assert kb.must_not_miss("   ") == []
+
+
+def test_kb_likelihood_ratio_model_and_yaml_negative_validation(
+    tmp_path: Path, project_root: Path
+) -> None:
+    disease = Concept(system="SNOMED-CT", code="38362002", display="Dengue")
+    finding = Concept(system="SNOMED-CT", code="404684003", display="Retro-orbital pain")
+
+    # Pydantic model rejects non-positive LRs, out-of-range sensitivity/specificity, and unknown quality
+    with pytest.raises(ValidationError):
+        KBLikelihoodRatio(
+            id="lr-bad-pos",
+            disease=disease,
+            finding=finding,
+            lr_positive=0.0,
+            population="adult",
+            source_type="cohort",
+            citation="Test",
+            quality="moderate",
+        )
+    with pytest.raises(ValidationError):
+        KBLikelihoodRatio(
+            id="lr-bad-neg",
+            disease=disease,
+            finding=finding,
+            lr_negative=-0.5,
+            population="adult",
+            source_type="cohort",
+            citation="Test",
+            quality="moderate",
+        )
+    with pytest.raises(ValidationError):
+        KBLikelihoodRatio(
+            id="lr-bad-sens",
+            disease=disease,
+            finding=finding,
+            sensitivity=1.5,
+            population="adult",
+            source_type="cohort",
+            citation="Test",
+            quality="moderate",
+        )
+    with pytest.raises(ValidationError):
+        KBLikelihoodRatio(
+            id="lr-bad-quality",
+            disease=disease,
+            finding=finding,
+            lr_positive=2.0,
+            population="adult",
+            source_type="cohort",
+            citation="Test",
+            quality="invalid-tier",  # type: ignore[arg-type]
+        )
+
+    # KnowledgeBase.load enforces schemas/likelihood-ratio.schema.json on YAML files
+    bad_kb = tmp_path / "bad_kb"
+    (bad_kb / "evidence").mkdir(parents=True)
+    (bad_kb / "evidence" / "likelihood_ratios.yaml").write_text(
+        '- id: lr-schema-bad\n'
+        '  disease: {system: SNOMED-CT, code: "38362002", display: Dengue}\n'
+        '  finding: {system: SNOMED-CT, code: "404684003", display: Retro-orbital pain}\n'
+        '  lr_positive: 0\n'
+        '  population: "Indian adults"\n'
+        '  source: {type: cohort, citation: "Test 2026"}\n'
+        '  quality: moderate\n'
+        '  reviewed_by: []\n'
+        '  version: "kb-0.1"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(SchemaValidationError):
+        KnowledgeBase.load(
+            bad_kb,
+            schema_path=project_root / "schemas" / "likelihood-ratio.schema.json",
+        )

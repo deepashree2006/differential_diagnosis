@@ -1,12 +1,20 @@
 """Deterministic MedAgents Orchestrator State Machine coordinating all pipeline stages."""
 
+import math
 from collections.abc import Callable
 from typing import Literal
 
 from src.common.clock import Clock, IdFactory, SequentialIdFactory, SystemClock
 from src.common.errors import SourceUnavailableError
-from src.common.models import Hypothesis, HypothesisCode, LRTrailEntry
-from src.common.types import Band, ConfirmationStatus, TrustTier, ValidationStatus
+from src.common.models import CaseView, Hypothesis, HypothesisCode, LRTrailEntry
+from src.common.types import (
+    Band,
+    ClaimType,
+    ConfirmationStatus,
+    TrustTier,
+    ValidationStatus,
+    VerdictResult,
+)
 from src.graph import CaseGraphStore, GraphClient, IngestionGraphAdapter, SQLiteCaseGraphStore
 from src.ingestion.checkpoint1 import Checkpoint1Verifier
 from src.ingestion.pipeline import IngestionPipeline
@@ -21,8 +29,10 @@ from src.orchestrator.models import (
 )
 from src.orchestrator.state_machine import OrchestratorRunStore, validate_transition
 from src.reasoning import BayesianReasoningEngine, KnowledgeBase
+from src.reasoning.bayes import clip_lr
+from src.reasoning.matcher import check_lr_eligibility, partition_case_findings
 from src.safety import MustNotMissRuleSet, MustNotMissSafetyEngine
-from src.verifiers import EvidenceVerificationEngine
+from src.verifiers import Claim, EvidenceVerificationEngine
 
 
 class MedAgentsOrchestrator:
@@ -65,9 +75,11 @@ class MedAgentsOrchestrator:
         self.graph_adapter = IngestionGraphAdapter()
         self.verifier = verifier_engine or EvidenceVerificationEngine(
             kb,
+            mnm_rules=mnm_rules,
             clock=self.clock,
             id_factory=self.id_factory,
             require_clinically_approved_kb=require_clinically_approved_kb,
+            require_clinically_approved_rules=require_clinically_approved_rules,
         )
         self.bayesian = bayesian_engine or BayesianReasoningEngine(
             kb,
@@ -393,9 +405,18 @@ class MedAgentsOrchestrator:
                 clock=self.clock,
                 id_factory=self.id_factory,
             )
-            report = self.verifier.verify_from_graph(ver_client, claims=payload.claims)
+            view_now = ver_client.view()
+            auto_claims = self._build_kb_claims(view_now, payload)
+            effective_claims: list[Claim] = []
+            seen_claim_ids: set[str] = set()
+            for cl in [*payload.claims, *auto_claims]:
+                if cl.claim_id not in seen_claim_ids:
+                    seen_claim_ids.add(cl.claim_id)
+                    effective_claims.append(cl)
+
+            report = self.verifier.verify_from_graph(ver_client, claims=effective_claims)
             run.verification_report = report
-            if payload.persist_graph_artifacts and payload.claims:
+            if payload.persist_graph_artifacts and effective_claims:
                 proposer_client = GraphClient(
                     "proposer",
                     "0.1.0",
@@ -412,10 +433,9 @@ class MedAgentsOrchestrator:
                     clock=self.clock,
                     id_factory=self.id_factory,
                 )
-                view_now = ver_client.view()
                 existing_hyp_ids = {h.id for h in view_now.hypotheses}
                 existing_claim_ids = {c.claim_id for c in view_now.claims}
-                for cl in payload.claims:
+                for cl in effective_claims:
                     if cl.hypothesis_id and cl.hypothesis_id not in existing_hyp_ids:
                         if self._ensure_kb_hypothesis(kb_client, run.encounter_id, cl.hypothesis_id):
                             existing_hyp_ids.add(cl.hypothesis_id)
@@ -423,10 +443,15 @@ class MedAgentsOrchestrator:
                         proposer_client.add_claim(cl)
                         existing_claim_ids.add(cl.claim_id)
                 existing_verdict_ids = {v.verdict_id for v in ver_client.view().verdicts}
+                existing_verdict_claims = {v.claim_id for v in ver_client.view().verdicts}
                 for vd in report.claim_verdicts:
-                    if vd.verdict_id not in existing_verdict_ids:
+                    if (
+                        vd.verdict_id not in existing_verdict_ids
+                        and vd.claim_id not in existing_verdict_claims
+                    ):
                         ver_client.add_verdict(vd)
                         existing_verdict_ids.add(vd.verdict_id)
+                        existing_verdict_claims.add(vd.claim_id)
         except Exception as exc:
             run.error_message = f"Evidence verification failed: {exc}"
             return self.transition(
@@ -478,9 +503,15 @@ class MedAgentsOrchestrator:
                 clock=self.clock,
                 id_factory=self.id_factory,
             )
+            ver_view = ver_client.view()
+            post_claims = (
+                list(ver_view.claims)
+                if payload.persist_graph_artifacts and ver_view.claims
+                else payload.claims
+            )
             post_score_report = self.verifier.verify_from_graph(
                 ver_client,
-                claims=payload.claims,
+                claims=post_claims,
                 bayesian_results=cohort,
             )
             run.verification_report = post_score_report
@@ -695,6 +726,91 @@ class MedAgentsOrchestrator:
         assert last_exc is not None
         raise last_exc
 
+    def _build_kb_claims(self, view: CaseView, payload: PatientInputPayload) -> list[Claim]:
+        """Deterministically generate missing FINDING_DISEASE_LINK claims for eligible KB matches."""
+        eligible_nodes, _, _ = partition_case_findings(view)
+        if not eligible_nodes:
+            return []
+
+        if payload.condition_identifiers is not None:
+            raw_targets = list(payload.condition_identifiers)
+        else:
+            raw_targets = [c.condition_id for c in self.kb.list_conditions()]
+
+        canonical_targets: list[str] = []
+        seen_targets: set[str] = set()
+        for ident in sorted(raw_targets):
+            cond = self.kb.get_condition(ident)
+            cid = cond.condition_id if cond is not None else ident
+            if cid not in seen_targets:
+                seen_targets.add(cid)
+                canonical_targets.append(cid)
+
+        if not canonical_targets:
+            return []
+
+        existing_links: set[tuple[str | None, str | None]] = set()
+        for cl in [*view.claims, *payload.claims]:
+            if cl.type != ClaimType.FINDING_DISEASE_LINK:
+                continue
+            existing_links.add((cl.finding_id, cl.hypothesis_id))
+            if cl.hypothesis_id:
+                cond = self.kb.get_condition(cl.hypothesis_id)
+                if cond is not None:
+                    existing_links.add((cl.finding_id, cond.condition_id))
+
+        generated: list[Claim] = []
+        sorted_nodes = sorted(
+            eligible_nodes,
+            key=lambda fn: (
+                fn.finding.code.system,
+                fn.finding.code.code,
+                fn.finding.assertion.value,
+                fn.id,
+            ),
+        )
+        for cond_id in canonical_targets:
+            for fnode in sorted_nodes:
+                if (fnode.id, cond_id) in existing_links:
+                    continue
+                candidates = self.kb.find_lrs(cond_id, fnode.finding.code)
+                if not candidates:
+                    continue
+                best_raw_lr: float | None = None
+                best_abs_log: float = -1.0
+                for lr_entry in candidates:
+                    raw_lr, excl_item, _ = check_lr_eligibility(
+                        fnode,
+                        lr_entry,
+                        patient_context=view.context,
+                        illness_day=payload.illness_day,
+                        require_clinically_approved_kb=self.bayesian.require_clinically_approved_kb,
+                    )
+                    if excl_item is not None or raw_lr is None or raw_lr == 1.0:
+                        continue
+                    eff_lr, _ = clip_lr(raw_lr, lr_entry.quality)
+                    mag = abs(math.log(eff_lr))
+                    if mag > best_abs_log:
+                        best_abs_log = mag
+                        best_raw_lr = raw_lr
+                if best_raw_lr is None:
+                    continue
+
+                generated.append(
+                    Claim(
+                        claim_id=self.id_factory.new_id("cl"),
+                        encounter_id=view.encounter_id,
+                        type=ClaimType.FINDING_DISEASE_LINK,
+                        finding_id=fnode.id,
+                        hypothesis_id=cond_id,
+                        proposed_relation="supports" if best_raw_lr > 1.0 else "refutes",
+                        proposed_by="kb_auto_claim@0.1.0",
+                        round=0,
+                    )
+                )
+                existing_links.add((fnode.id, cond_id))
+        return generated
+
     def _ensure_kb_hypothesis(
         self,
         kb_client: GraphClient,
@@ -764,12 +880,25 @@ class MedAgentsOrchestrator:
                     )
                 view = scorer_client.view()
 
-            # Link LR trail entries only to Verdict nodes that actually exist in CaseView
+            # Link LR trail entries only to verified Verdict nodes (SUPPORT/REFUTE) in CaseView
             verdict_for_finding_hyp: dict[tuple[str | None, str | None], str] = {}
             for cl in view.claims:
+                if cl.type != ClaimType.FINDING_DISEASE_LINK:
+                    continue
                 vd = view.verdict_for(cl.claim_id)
-                if vd is not None:
-                    verdict_for_finding_hyp[(cl.finding_id, cl.hypothesis_id)] = vd.verdict_id
+                if vd is None or vd.result not in {VerdictResult.SUPPORT, VerdictResult.REFUTE}:
+                    continue
+                hyp_key = cl.hypothesis_id
+                if hyp_key:
+                    cond = self.kb.get_condition(hyp_key)
+                    canon = cond.condition_id if cond is not None else hyp_key
+                else:
+                    canon = hyp_key
+                for target_h in {hyp_key, canon}:
+                    if (cl.finding_id, target_h) not in verdict_for_finding_hyp or (
+                        vd.result == VerdictResult.SUPPORT
+                    ):
+                        verdict_for_finding_hyp[(cl.finding_id, target_h)] = vd.verdict_id
 
             lr_trail: list[LRTrailEntry] = []
             because: list[str] = []

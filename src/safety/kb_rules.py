@@ -229,18 +229,33 @@ _DOCUMENTED_RULES_BY_MNM_ID: dict[str, list[RedFlagRule]] = {
 class MustNotMissRuleSet:
     """Read-only must-not-miss safety rule collection."""
 
-    def __init__(self, *, version: str, rules: list[MustNotMissConditionRule]) -> None:
+    def __init__(
+        self,
+        *,
+        version: str,
+        rules: list[MustNotMissConditionRule],
+        presenting_complaint: str | None = None,
+    ) -> None:
         self.version = version
+        self.presenting_complaint = presenting_complaint
         self._rules_by_id: dict[str, MustNotMissConditionRule] = {
             r.condition_id: r for r in rules
         }
 
     @classmethod
     def from_fixtures(
-        cls, *, version: str = "synthetic-safety-0.1", rules: list[MustNotMissConditionRule]
+        cls,
+        *,
+        version: str = "synthetic-safety-0.1",
+        rules: list[MustNotMissConditionRule],
+        presenting_complaint: str | None = None,
     ) -> "MustNotMissRuleSet":
         """Create a synthetic safety rule set strictly for unit/integration testing."""
-        return cls(version=version, rules=rules)
+        return cls(
+            version=version,
+            rules=rules,
+            presenting_complaint=presenting_complaint,
+        )
 
     @classmethod
     def load(cls, mnm_yaml_path: Path | str) -> "MustNotMissRuleSet":
@@ -257,6 +272,10 @@ class MustNotMissRuleSet:
 
         top_review = str(doc.get("review_status") or "NEEDS_CLINICAL_REVIEW").strip()
         version = str(doc.get("version") or "kb-0.1")
+        complaint_raw = doc.get("presenting_complaint")
+        presenting_complaint = (
+            str(complaint_raw).strip() if complaint_raw is not None and str(complaint_raw).strip() else None
+        )
         parsed_rules: list[MustNotMissConditionRule] = []
 
         for entry in doc["conditions"]:
@@ -289,7 +308,11 @@ class MustNotMissRuleSet:
                 )
             )
 
-        return cls(version=version, rules=parsed_rules)
+        return cls(
+            version=version,
+            rules=parsed_rules,
+            presenting_complaint=presenting_complaint,
+        )
 
     def list_rules(self) -> list[MustNotMissConditionRule]:
         return list(self._rules_by_id.values())

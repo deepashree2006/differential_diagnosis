@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.common.types import (
     Assertion,
@@ -474,6 +474,16 @@ class Hypothesis(BaseModel):
     kb_version: str | None = None
     calibration_version: str | None = None
     round: int = Field(default=0, ge=0)
+
+    @field_validator("origin")
+    @classmethod
+    def _validate_unique_origin(
+        cls,
+        value: list[Literal["KB", "MNM", "LLM", "DRUG_CHECKER", "CLINICIAN"]],
+    ) -> list[Literal["KB", "MNM", "LLM", "DRUG_CHECKER", "CLINICIAN"]]:
+        if len(value) != len(set(value)):
+            raise ValueError("Hypothesis.origin entries must be unique.")
+        return value
 
     def to_schema_dict(self) -> dict[str, Any]:
         """Serialize strictly for validation against schemas/hypothesis.schema.json."""

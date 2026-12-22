@@ -2,8 +2,8 @@
 
 A design for software that helps a doctor build a **differential diagnosis**: a ranked list of the conditions that could explain a patient's illness, with the evidence for and against each one and the next tests worth ordering.
 
-> **Status:** Active implementation — **Data Ingestion Layer completed & verified** (see [docs/DATA_INGESTION_AUDIT.md](docs/DATA_INGESTION_AUDIT.md)). Other modules remain in progressive buildout.
-> **Safety:** this is a research and decision-support design. It is **not** approved for clinical use. A qualified clinician makes every decision.
+> **Status:** **Phase 0 & Phase 1 Core (without LLM) completed & verified** (Data Ingestion, Case Graph SQLite + PostgreSQL, Read-Only Knowledge Base, Bayesian Scoring, Verifiers, Must-Not-Miss Safety, Deterministic Orchestrator, Clinician API/UI, and Eval Harness v0). See [docs/DATA_INGESTION_AUDIT.md](docs/DATA_INGESTION_AUDIT.md) and [Phase 1 Verification Results](#verification-results-phase-1-core--eval--api) below.
+> **Safety & Clinical Governance:** This is a research and decision-support software implementation. It is **not** approved for real clinical use. All real clinical Knowledge Base entries remain unapproved (`clinically_approved=False`) pending offline Clinical Lead sign-off, and a qualified clinician makes every decision.
 
 ![Architecture](architecture.svg)
 
@@ -162,19 +162,22 @@ Full audit details and handover commands live in [docs/DATA_INGESTION_AUDIT.md](
 - **Idempotency & recovery:** `INSERT OR IGNORE` over `(source_dataset, data_type, original_record_id)` produces `0` duplicate inserts on repeat runs; `run_ddxplus_split_batches` supports `on_batch_error="record_and_continue"` and `offset`-based batch recovery.
 - **Case Graph isolation & trust preservation:** `IngestionGraphAdapter` preserves source provenance, review status (`PENDING_CLINICIAN_REVIEW`), and trust tier (`T6` synthetic), blocks `REJECTED`/`QUARANTINED` records, and blocks `ddxplus_train` from entering clinical Case Graphs by default (`allow_ddxplus_train_in_case_graph=False`).
 
-### Phase 0 Quickstart (HAPI FHIR, Notebooks & Local Checks)
+### Phase 0 & Phase 1 Quickstart (PostgreSQL, HAPI FHIR, Notebooks & Local Checks)
 
-1. **Install Python 3.12 environment and tools:**
+1. **Install Python 3.12+ environment and tools:**
    ```bash
    python3.12 -m venv .venv
    source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
    pip install --upgrade pip
    pip install -e ".[dev]"
    ```
-2. **Start HAPI FHIR R4 in Docker and read back a Synthea patient:**
+2. **Start Case Graph PostgreSQL (`127.0.0.1:5433`) and/or HAPI FHIR R4 (`127.0.0.1:8080`) in Docker:**
    ```bash
+   # Case Graph PostgreSQL (copy .env.example to .env and set MEDAGENTS_PG_PASSWORD):
+   docker compose -f docker-compose.casegraph.yml up -d --wait
+
+   # Optional HAPI FHIR R4 server (http://localhost:8080/fhir/metadata -> HTTP 200):
    docker compose up -d
-   # Once http://localhost:8080/fhir/metadata returns HTTP 200 and Synthea bundles are loaded:
    python scripts/read_fhir_patient.py
    ```
 3. **Run Phase 0 notebooks:**
@@ -184,14 +187,12 @@ Full audit details and handover commands live in [docs/DATA_INGESTION_AUDIT.md](
    ```bash
    python scripts/run_eval_v0.py --train-limit 5000 --sample-size 100 --split validate
    ```
-   Report output is written to [`eval/reports/eval_v0_report.md`](eval/reports/eval_v0_report.md).
-
+   Archived sample report: [`eval/reports/eval_v0_report.md`](eval/reports/eval_v0_report.md).
 5. **Start the Phase 1 Clinician UI & Backend API:**
    ```bash
    python -m src.api.app --host 127.0.0.1 --port 8000
    ```
    Then open `http://127.0.0.1:8000/` to view the must-not-miss panel, ranked differential with probability bands, "Why?" calculation trail (`eval/golden/worked-example.json` Round 1 & Outer Round 2), Checkpoint 1 confirmation, and Checkpoint 2 decision capture.
-
 6. **Run lint and tests locally:**
    ```bash
    python -m ruff check .
@@ -199,6 +200,32 @@ Full audit details and handover commands live in [docs/DATA_INGESTION_AUDIT.md](
    ```
 
 ### Verification Results (Phase 1 Core + Eval + API)
-- **Eval Harness v0 (`validate`, `n=100` adults):** Top-1 `91.0%`, Top-3 `99.0%`, Top-5 `100.0%`, MRR `0.9520`, Golden Worked Example `8/8` ([eval/reports/eval_v0_report.md](eval/reports/eval_v0_report.md)).
-- **Test suites:** `tests/ingestion`, `tests/graph`, `tests/orchestrator`, `tests/reasoning`, `tests/safety`, `tests/verifiers`, `tests/eval`, and `tests/api` (live PostgreSQL & HAPI FHIR integration tests skip unless those external Docker services are running).
-- **Remaining downstream phases:** Phase 2 (`prompts/`, LLM proposer/judges), Phase 3 (unstructured NLP/OCR/ASR), Phase 4+ (`src/planner/` info-gain recommender, calibration, `src/imaging/`).
+
+#### Completed Phase 1 Capabilities
+- **Data Models & Schemas (`src/common/models.py`, `src/reasoning/models.py`, `schemas/*.json`):** Pydantic models aligned with JSON Schemas, including `Hypothesis.origin` uniqueness validation and negative validation tests for `Hypothesis` and `KBLikelihoodRatio`.
+- **Read-Only Knowledge Base (`src/reasoning/kb.py`):** Loads conditions, priors, likelihood ratios (validated via `schemas/likelihood-ratio.schema.json`), sources, finding groups (`group_of`), diagnostic tests (`tests`), local hospital lab ranges (`lab_range`), and must-not-miss rules (`must_not_miss`) via `MustNotMissRuleSet`.
+- **Bayesian Scoring Engine (`src/reasoning/`):** Log-odds prior & LR+ / LR- updates, expert-opinion LR clipping (`[0.5, 2.0]`), anti-double-counting via `finding_group` combined LRs or strongest-signal selection across initial and sequential rounds, Checkpoint 1 & `T1`–`T5` gating, and full `calculation_trace` provenance.
+- **Must-Not-Miss Safety Engine (`src/safety/`):** Deterministic safety evaluation across Sepsis, Meningitis, Severe Malaria, and Severe Dengue (including dengue narrow pulse pressure `<= 20 mmHg`), non-suppression by higher Bayesian posteriors, explicit handling of missing/unknown/contradictory/`T6` data, and blocked silent rule-outs.
+- **Deterministic Verifiers & Orchestrator (`src/verifiers/`, `src/orchestrator/`):** `KBLinkChecker`, `ConsistencyAndProvenanceChecker`, `LabInterpreterVerifier` (attached ranges, optional approved hospital KB ranges, unit checks, serial lab trend checks with encounter/code/unit isolation), and `MNMStatusVerifier` (`ClaimType.MNM_STATUS`), integrated into the 10-state `MedAgentsOrchestrator` with automatic KB `Claim`/`Verdict` linkage (`Hypothesis.lr_trail`, `HYPOTHESIS_RESCORED.because`), zero duplicate claim/verdict persistence, and deterministic SQLite event-log replay (`reconstruct_view_from_events`).
+
+#### Latest Test & Integration Results
+- **Ruff lint (`python -m ruff check .`):** `All checks passed!` (`0` errors).
+- **Local Pytest suite (without external Docker services):** **`96 passed, 6 skipped`** (`102` collected tests):
+  - `4` skipped in `tests/graph/test_postgres_case_graph.py` when PostgreSQL was not running locally.
+  - `1` skipped in `tests/ingestion/test_fhir_ingester.py` when live HAPI FHIR was unreachable.
+  - `1` skipped in `tests/ingestion/test_csv_and_json.py` when external `data sets/cleaned_adult_only` CSV was absent.
+- **PostgreSQL Case Graph Integration (`tests/graph/test_postgres_case_graph.py` with Docker `docker-compose.casegraph.yml` on `127.0.0.1:5433`):** **`7/7` passed** (`4.51s`), verifying migrations, CRUD/FK/concurrency/permissions, atomic rollback, SQLite↔PostgreSQL event-log replay parity, and end-to-end orchestrator execution on PostgreSQL.
+- **HAPI FHIR R4 Live Integration (`tests/ingestion/test_fhir_ingester.py::test_live_local_hapi_fhir_r4_non_destructive_ingestion`):** **Pending** — postponed locally because Docker Desktop's local `desktop-containerd` storage hit a `read-only file system` error while pulling `hapiproject/hapi:v8.12.0-2` (mocked FHIR HTTP tests and local 31-bundle Synthea tests pass).
+
+#### Golden & Synthetic Benchmark Results (Not Clinical Validation)
+- **Golden Worked Example (`eval/golden/worked-example.json`):** **`8/8` checks passed** (tolerance `0.001`).
+- **DDXPlus Synthetic Benchmark (`ddxplus-synth-0.1` built from `train` split only; `adult_train_rows_used=8,086`, `47` conditions, `1,645` LRs):**
+  - `validate` split (`n=200` adults, `0` skipped/failed): **Top-1 = `0.8250` (`82.5%`)**, **Top-3 = `0.9850` (`98.5%`)**, **Top-5 = `0.9950` (`99.5%`)**, **MRR = `0.9074`**.
+  - `test` held-out split (`n=200` adults, `0` skipped/failed): **Top-1 = `0.8700` (`87.0%`)**, **Top-3 = `0.9900` (`99.0%`)**, **Top-5 = `0.9950` (`99.5%`)**, **MRR = `0.9320`**.
+  - *(Older archived `validate` `n=100` report before Tasks 1–5 hardening is preserved in [eval/reports/eval_v0_report.md](eval/reports/eval_v0_report.md): Top-1 `91.0%`, Top-3 `99.0%`, Top-5 `100.0%`, MRR `0.9520`.)*
+  - **Important disclaimer:** These metrics come from synthetic DDXPlus patient records and a synthetic `train`-derived KB (`clinically_approved=False`). They verify software pipeline behavior only and **do not constitute clinical validation or real-world diagnostic accuracy**.
+
+#### Clinical Governance Limitations (Not Approved for Clinical Use)
+- **Zero clinical approvals:** All `13` acute-fever condition definitions, `30` real LR entries (`kb/evidence/likelihood_ratios.yaml`), `4` must-not-miss rule definitions (`kb/must_not_miss/acute_fever.yaml`, `alert_threshold_p_calibrated=null`), `13` priors (`kb/priors.csv`, `prior=null`), `17` hospital lab range rows (`kb/local_lab_ranges.csv`, `null` bounds), `6` drug-effect rows (`kb/drug_effects.csv`), `90` terminology mappings (`data sets/mappings/*.csv`), and `22` items in `kb/review/clinical_review_queue.csv` remain `PENDING` / `clinically_approved=False`.
+- **Safe default behavior:** Under `require_clinically_approved_kb=True` and `require_clinically_approved_rules=True`, the real KB cleanly yields `INSUFFICIENT_EVIDENCE` / `UNRESOLVED_UNAPPROVED_RULES` rather than inventing numbers or bypassing clinician governance.
+- **Remaining downstream phases:** Phase 2 (`prompts/`, LLM proposer/judges), Phase 3 (unstructured NLP/OCR/ASR), Phase 4+ (`src/planner/` info-gain recommender, probability calibration, `src/imaging/`).

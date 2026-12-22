@@ -5,6 +5,7 @@ from src.verifiers.consistency_checker import ConsistencyAndProvenanceChecker
 from src.verifiers.engine import EvidenceVerificationEngine
 from src.verifiers.kb_link_checker import KBLinkChecker
 from src.verifiers.lab_interpreter import LabInterpreterVerifier
+from src.verifiers.mnm_status_verifier import MNMStatusVerifier
 from src.verifiers.models import (
     Citation,
     Claim,
@@ -30,6 +31,7 @@ __all__ = [
     "FindingVerificationRecord",
     "KBLinkChecker",
     "LabInterpreterVerifier",
+    "MNMStatusVerifier",
     "OptionalCitationJudge",
     "UnverifiableReason",
     "Verdict",

@@ -256,6 +256,28 @@ class KBTestEntry(BaseModel):
     version: str = "kb-0.1"
 
 
+class KBLocalLabRange(BaseModel):
+    """Read-only hospital lab reference and critical range row from kb/local_lab_ranges.csv."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    loinc_num: str
+    test_code: str = ""
+    test_name: str
+    ucum_unit: str | None = None
+    age_band: str = "adult_ge_18"
+    sex: str = "any"
+    ref_low: float | None = None
+    ref_high: float | None = None
+    critical_low: float | None = None
+    critical_high: float | None = None
+    source: str = ""
+    review_status: str = "NEEDS_LOCAL_LAB_CALIBRATION"
+    clinically_approved: bool = False
+    version: str = "kb-0.1"
+    notes: str | None = None
+
+
 class BayesianConditionResult(BaseModel):
     """Structured Bayesian output for one condition; never a clinical diagnostic verdict."""
 

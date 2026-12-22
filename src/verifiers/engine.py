@@ -1,6 +1,9 @@
 """Evidence Verification Engine orchestrating deterministic checks across CaseView & Bayesian outputs."""
 
+from __future__ import annotations
+
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
 from src.common.clock import Clock, IdFactory, SequentialIdFactory, SystemClock
 from src.common.models import CaseView, FindingNode
@@ -20,6 +23,7 @@ from src.verifiers.base import VerdictSchemaValidator, Verifier
 from src.verifiers.consistency_checker import ConsistencyAndProvenanceChecker
 from src.verifiers.kb_link_checker import KBLinkChecker
 from src.verifiers.lab_interpreter import LabInterpreterVerifier
+from src.verifiers.mnm_status_verifier import MNMStatusVerifier
 from src.verifiers.models import (
     Claim,
     EvidenceVerificationOutcome,
@@ -28,6 +32,9 @@ from src.verifiers.models import (
     Verdict,
     VerdictResult,
 )
+
+if TYPE_CHECKING:
+    from src.safety.kb_rules import MustNotMissRuleSet
 
 _TRUSTED_TIERS = frozenset({TrustTier.T1, TrustTier.T2, TrustTier.T3, TrustTier.T4, TrustTier.T5})
 
@@ -50,15 +57,22 @@ class EvidenceVerificationEngine:
         kb: KnowledgeBase,
         *,
         verifiers: list[Verifier] | None = None,
+        mnm_rules: MustNotMissRuleSet | None = None,
         clock: Clock | None = None,
         id_factory: IdFactory | None = None,
         require_clinically_approved_kb: bool = True,
+        require_clinically_approved_rules: bool | None = None,
     ) -> None:
         self.kb = kb
         self.clock = clock or SystemClock()
         self.id_factory = id_factory or SequentialIdFactory()
         self._finding_validator = GraphSchemaValidator()
         self._verdict_validator = VerdictSchemaValidator()
+        mnm_require_approved = (
+            require_clinically_approved_kb
+            if require_clinically_approved_rules is None
+            else require_clinically_approved_rules
+        )
         self.verifiers: list[Verifier] = verifiers or [
             KBLinkChecker(
                 id_factory=self.id_factory,
@@ -68,7 +82,15 @@ class EvidenceVerificationEngine:
                 id_factory=self.id_factory,
                 schema_validator=self._finding_validator,
             ),
-            LabInterpreterVerifier(id_factory=self.id_factory),
+            LabInterpreterVerifier(
+                id_factory=self.id_factory,
+                require_clinically_approved_kb=require_clinically_approved_kb,
+            ),
+            MNMStatusVerifier(
+                mnm_rules=mnm_rules,
+                id_factory=self.id_factory,
+                require_clinically_approved_rules=mnm_require_approved,
+            ),
         ]
 
     def verify_from_graph(

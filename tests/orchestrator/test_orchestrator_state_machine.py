@@ -8,7 +8,7 @@ import pytest
 from src.common.clock import FixedClock, SequentialIdFactory
 from src.common.errors import SourceUnavailableError
 from src.common.models import PatientContext
-from src.common.types import TrustTier, ValidationStatus
+from src.common.types import EventType, FindingKind, TrustTier, ValidationStatus
 from src.graph import GraphClient, SQLiteCaseGraphStore
 from src.ingestion.config import IngestionConfig
 from src.ingestion.pipeline import IngestionPipeline
@@ -617,6 +617,177 @@ def test_audit_and_provenance_preservation_end_to_end(
                 ValidationStatus.ACCEPTED,
                 ValidationStatus.ACCEPTED_WITH_WARNINGS,
             }
+    finally:
+        graph_store.close()
+        run_store.close()
+
+
+def test_auto_claim_and_verdict_linkage_with_empty_payload_claims(
+    tmp_path: Path, project_root: Path
+) -> None:
+    """Normal patient inputs with empty payload.claims auto-generate Claim/Verdict trails."""
+    kb = _build_synthetic_fixture_kb()
+    mnm_rules = _make_approved_synthetic_mnm_ruleset(project_root)
+    orch, graph_store, run_store = _make_orchestrator(
+        tmp_path,
+        kb=kb,
+        mnm_rules=mnm_rules,
+        project_root=project_root,
+        require_clinically_approved_kb=False,
+        require_clinically_approved_rules=True,
+    )
+    try:
+        ing = GraphClient(
+            "ingestion",
+            "0.1.0",
+            "E-AUTO-1",
+            graph_store,
+            clock=orch.clock,
+            id_factory=orch.id_factory,
+        )
+        ing.create_case("P-AUTO-1", context=PatientContext(age_years=30, sex="F", setting="OPD"))
+        # Confirmed KB-matched findings: Retro-orbital pain (SNOMED 404684003) + Platelets (LOINC 777-3)
+        ing.add_finding(
+            _syn_finding(
+                fid="f-retro-auto",
+                enc_id="E-AUTO-1",
+                system="SNOMED-CT",
+                code="404684003",
+                display="Retro-orbital pain",
+                trust_tier=TrustTier.T1,
+            ),
+            _syn_trace(ing_id="ing-auto-1", clinically_approved=True),
+        )
+        ing.add_finding(
+            _syn_finding(
+                fid="f-plt-auto",
+                enc_id="E-AUTO-1",
+                system="LOINC",
+                code="777-3",
+                display="Platelets",
+                kind=FindingKind.LAB,
+                trust_tier=TrustTier.T2,
+            ),
+            _syn_trace(ing_id="ing-auto-2", clinically_approved=True),
+        )
+        # Unconfirmed T6 finding must NOT generate claims or influence Bayesian scoring
+        ing.add_finding(
+            _syn_finding(
+                fid="f-ns1-t6-auto",
+                enc_id="E-AUTO-1",
+                system="LOCAL",
+                code="LAB-NS1",
+                display="Dengue NS1",
+                kind=FindingKind.LAB,
+                trust_tier=TrustTier.T6,
+            ),
+            _syn_trace(ing_id="ing-auto-3", clinically_approved=False),
+        )
+
+        csvs = _write_valid_dengue_csvs(tmp_path)
+        payload = PatientInputPayload(
+            encounter_id="E-AUTO-1",
+            patient_id="P-AUTO-1",
+            csv_files=[csvs[0]],  # vitals only; claims deliberately empty
+            claims=[],
+            condition_identifiers=["cond-syn-dengue", "cond-syn-malaria"],
+            persist_graph_artifacts=True,
+        )
+        run = orch.run_to_completion(payload)
+        assert run.state == OrchestratorState.AWAITING_CLINICIAN_REVIEW
+        assert run.verification_report is not None
+
+        view = graph_store.load_view("E-AUTO-1")
+        # Exactly 2 deterministic FINDING_DISEASE_LINK claims for the 2 verified KB findings
+        assert len(view.claims) == 2
+        assert {(c.finding_id, c.hypothesis_id) for c in view.claims} == {
+            ("f-plt-auto", "cond-syn-dengue"),
+            ("f-retro-auto", "cond-syn-dengue"),
+        }
+        assert all(c.finding_id != "f-ns1-t6-auto" for c in view.claims)
+        assert len(view.verdicts) == 2
+        for cl in view.claims:
+            vd = view.verdict_for(cl.claim_id)
+            assert vd is not None
+            assert vd.result == VerdictResult.SUPPORT
+            assert vd.deterministic is True
+
+        # Hypothesis.lr_trail & HYPOTHESIS_RESCORED.because must cite the persisted SUPPORT verdicts
+        dengue_hyp = next(h for h in view.hypotheses if h.id == "cond-syn-dengue")
+        assert dengue_hyp.p_raw is not None and dengue_hyp.p_raw > 0.20
+        assert len(dengue_hyp.lr_trail) == 2
+        verdict_ids = {v.verdict_id for v in view.verdicts}
+        assert all(entry.verdict_id in verdict_ids for entry in dengue_hyp.lr_trail)
+
+        rescored_events = [
+            e
+            for e in graph_store.load_events("E-AUTO-1")
+            if e.type == EventType.HYPOTHESIS_RESCORED and e.target_id == "cond-syn-dengue"
+        ]
+        assert len(rescored_events) == 1
+        because = rescored_events[0].payload.get("because", [])
+        assert set(because) == verdict_ids
+
+        # Calling _build_kb_claims again with existing CaseView claims produces zero duplicates
+        assert orch._build_kb_claims(view, payload) == []
+
+        # Also test no-duplicate behavior when one claim is manually supplied in payload.claims
+        manual_claim = Claim(
+            claim_id="cl-manual-retro",
+            encounter_id="E-AUTO-2",
+            type=ClaimType.FINDING_DISEASE_LINK,
+            finding_id="f-retro-auto-2",
+            hypothesis_id="cond-syn-dengue",
+            proposed_relation="supports",
+            proposed_by="proposer@0.1",
+        )
+        ing2 = GraphClient(
+            "ingestion",
+            "0.1.0",
+            "E-AUTO-2",
+            graph_store,
+            clock=orch.clock,
+            id_factory=orch.id_factory,
+        )
+        ing2.create_case("P-AUTO-2", context=PatientContext(age_years=30, sex="F", setting="OPD"))
+        ing2.add_finding(
+            _syn_finding(
+                fid="f-retro-auto-2",
+                enc_id="E-AUTO-2",
+                system="SNOMED-CT",
+                code="404684003",
+                display="Retro-orbital pain",
+                trust_tier=TrustTier.T1,
+            ),
+            _syn_trace(ing_id="ing-auto-4", clinically_approved=True),
+        )
+        ing2.add_finding(
+            _syn_finding(
+                fid="f-plt-auto-2",
+                enc_id="E-AUTO-2",
+                system="LOINC",
+                code="777-3",
+                display="Platelets",
+                kind=FindingKind.LAB,
+                trust_tier=TrustTier.T2,
+            ),
+            _syn_trace(ing_id="ing-auto-5", clinically_approved=True),
+        )
+        run2 = orch.run_to_completion(
+            PatientInputPayload(
+                encounter_id="E-AUTO-2",
+                patient_id="P-AUTO-2",
+                csv_files=[csvs[0]],
+                claims=[manual_claim],
+                condition_identifiers=["cond-syn-dengue"],
+                persist_graph_artifacts=True,
+            )
+        )
+        assert run2.state == OrchestratorState.AWAITING_CLINICIAN_REVIEW
+        view2 = graph_store.load_view("E-AUTO-2")
+        assert len(view2.claims) == 2
+        assert any(c.claim_id == "cl-manual-retro" for c in view2.claims)
+        assert sum(1 for c in view2.claims if c.finding_id == "f-retro-auto-2") == 1
     finally:
         graph_store.close()
         run_store.close()

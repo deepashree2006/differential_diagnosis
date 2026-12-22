@@ -488,7 +488,15 @@ class BayesianReasoningEngine:
                 selected.append(item)
 
         for grp_name in sorted(grouped):
-            members = sorted(grouped[grp_name], key=lambda m: m.fnode.id)
+            members = sorted(
+                grouped[grp_name],
+                key=lambda m: (
+                    m.fnode.finding.code.system,
+                    m.fnode.finding.code.code,
+                    m.fnode.finding.assertion.value,
+                    m.fnode.id,
+                ),
+            )
             if len(members) == 1:
                 selected.append(members[0])
                 continue
@@ -530,7 +538,12 @@ class BayesianReasoningEngine:
                 # Rule-04: no usable combined LR -> retain only single strongest |log(LR)| in group
                 strongest = max(
                     members,
-                    key=lambda m: (abs(math.log(m.lr_effective)), m.fnode.id),
+                    key=lambda m: (
+                        abs(math.log(m.lr_effective)),
+                        m.fnode.finding.code.system,
+                        m.fnode.finding.code.code,
+                        m.fnode.id,
+                    ),
                 )
                 selected.append(strongest)
                 warnings.append(
@@ -549,12 +562,14 @@ class BayesianReasoningEngine:
                         )
                     )
 
-        # Deterministic ordering across selected units
+        # Deterministic ordering across selected units independent of random finding UUIDs
         selected.sort(
             key=lambda u: (
                 u.lr_entry.finding_group or "",
-                ",".join(u.member_ids or [u.fnode.id]),
+                u.fnode.finding.code.system,
+                u.fnode.finding.code.code,
                 u.lr_entry.id,
+                ",".join(u.member_ids or [u.fnode.id]),
             )
         )
         return selected, excluded, warnings
