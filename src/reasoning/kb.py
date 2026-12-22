@@ -12,8 +12,10 @@ from src.common.errors import SchemaValidationError, SourceUnavailableError
 from src.common.models import Concept, PatientContext
 from src.reasoning.models import (
     ConditionDefinition,
+    FindingGroupDefinition,
     IllnessDayWindow,
     KBLikelihoodRatio,
+    KBTestEntry,
     PriorEntry,
     SourceMetadata,
 )
@@ -33,10 +35,55 @@ def _is_reviewed_approved(reviewed_by: list[str]) -> bool:
 def _extract_source_id(notes: str | None) -> str | None:
     if not notes:
         return None
+
+    def group_of(self, finding: Concept | str) -> str | None:
+        """Return the correlated finding group ID for a Concept or finding code, if any."""
+        code = finding.code if isinstance(finding, Concept) else str(finding)
+        return self._group_by_finding_code.get(code.strip())
+
+    def tests(self, disease: str) -> list[KBTestEntry]:
+        """Return KB test catalogue entries matching a condition ID, SNOMED code, or disease name."""
+        cond = self.get_condition(disease)
+        target_ids = {disease.strip().lower()}
+        if cond is not None:
+            target_ids.add(cond.condition_id.lower())
+            target_ids.add(cond.snomed_ct.lower())
+            target_ids.add(cond.name.lower())
+
+        return [
+            t
+            for t in self._test_entries
+            if (
+                t.target_condition_id.lower() in target_ids
+                or t.target_disease.lower() in target_ids
+            )
+        ]
     for part in notes.replace(";", " ").split():
         cleaned = part.strip(",.()")
         if cleaned.startswith("SRC-"):
             return cleaned
+    return None
+
+
+def _opt_float(raw: str | None) -> float | None:
+    if raw is None:
+        return None
+    s = raw.strip()
+    if not s or s.lower() in {"null", "none", "n/a"}:
+        return None
+    return float(s)
+
+
+def _opt_bool(raw: str | None) -> bool | None:
+    if raw is None:
+        return None
+    s = raw.strip().lower()
+    if not s or s in {"null", "none", "n/a"}:
+        return None
+    if s in {"yes", "true", "1"}:
+        return True
+    if s in {"no", "false", "0"}:
+        return False
     return None
 
 
@@ -51,6 +98,8 @@ class KnowledgeBase:
         priors: list[PriorEntry],
         likelihood_ratios: list[KBLikelihoodRatio],
         sources: dict[str, SourceMetadata] | None = None,
+        finding_groups: list[FindingGroupDefinition] | None = None,
+        test_entries: list[KBTestEntry] | None = None,
     ) -> None:
         self.version = version
         self._conditions_by_id: dict[str, ConditionDefinition] = {
@@ -62,6 +111,12 @@ class KnowledgeBase:
         self._priors = list(priors)
         self._lrs = list(likelihood_ratios)
         self._sources = dict(sources or {})
+        self._finding_groups = list(finding_groups or [])
+        self._group_by_finding_code: dict[str, str] = {}
+        for grp in self._finding_groups:
+            for member in grp.member_findings:
+                self._group_by_finding_code.setdefault(member.strip(), grp.group_id)
+        self._test_entries = list(test_entries or [])
         self._lrs_by_finding: dict[tuple[str, str], list[KBLikelihoodRatio]] = {}
         self._combined_lrs_by_group: dict[str, list[KBLikelihoodRatio]] = {}
         for lr in self._lrs:
@@ -72,6 +127,10 @@ class KnowledgeBase:
                 self._lrs_by_finding.setdefault(
                     (lr.finding.system, lr.finding.code), []
                 ).append(lr)
+                if lr.finding_group:
+                    self._group_by_finding_code.setdefault(
+                        lr.finding.code.strip(), lr.finding_group
+                    )
 
     @classmethod
     def from_fixtures(
@@ -251,12 +310,56 @@ class KnowledgeBase:
                         )
                     )
 
+        # 6. Optional finding_groups.yaml
+        finding_groups: list[FindingGroupDefinition] = []
+        fg_path = root / "finding_groups.yaml"
+        if fg_path.exists():
+            fg_doc = yaml.safe_load(fg_path.read_text(encoding="utf-8"))
+            raw_groups = (
+                fg_doc.get("groups", []) if isinstance(fg_doc, dict) else (fg_doc or [])
+            )
+            for item in raw_groups:
+                if isinstance(item, dict):
+                    finding_groups.append(FindingGroupDefinition.model_validate(item))
+
+        # 7. Optional tests.csv
+        test_entries: list[KBTestEntry] = []
+        tests_path = root / "tests.csv"
+        if tests_path.exists():
+            with tests_path.open("r", encoding="utf-8-sig", newline="") as handle:
+                for row in csv.DictReader(handle):
+                    tcode = (row.get("test_code") or "").strip()
+                    if not tcode:
+                        continue
+                    review_ok = (row.get("review_status") or "").strip().upper() == "CLINICALLY_APPROVED"
+                    test_entries.append(
+                        KBTestEntry(
+                            test_code=tcode,
+                            test_name=str(row.get("test_name") or tcode),
+                            target_condition_id=str(row.get("target_condition_id") or ""),
+                            target_disease=str(row.get("target_disease") or ""),
+                            sensitivity=_opt_float(row.get("sensitivity")),
+                            specificity=_opt_float(row.get("specificity")),
+                            valid_days=(row.get("valid_days") or "").strip() or None,
+                            cost_inr=_opt_float(row.get("cost_inr")),
+                            invasiveness=(row.get("invasiveness") or "").strip() or None,
+                            turnaround_hours=_opt_float(row.get("turnaround_hours")),
+                            available_here=_opt_bool(row.get("available_here")),
+                            source_id=(row.get("source_id") or "").strip() or None,
+                            citation=str(row.get("citation") or ""),
+                            clinically_approved=review_ok,
+                            version=str(row.get("version") or version),
+                        )
+                    )
+
         return cls(
             version=version,
             conditions=conditions,
             priors=priors,
             likelihood_ratios=lr_entries,
             sources=sources,
+            finding_groups=finding_groups,
+            test_entries=test_entries,
         )
 
     def list_conditions(self) -> list[ConditionDefinition]:
@@ -301,6 +404,7 @@ class KnowledgeBase:
             return None, "Matching prior entry is unreviewed/unapproved (awaiting clinical lead sign-off)."
 
         ctx = context or PatientContext()
+
         def _score_match(entry: PriorEntry) -> tuple[int, int, int, int]:
             return (
                 int(bool(ctx.presenting_complaint and entry.complaint == ctx.presenting_complaint)),
@@ -356,3 +460,26 @@ class KnowledgeBase:
             if lr.disease.code in target_codes or (cond_lower and lr.disease.display.lower() == cond_lower):
                 return lr
         return None
+
+    def group_of(self, finding: Concept | str) -> str | None:
+        """Return the correlated finding group ID for a Concept or finding code, if any."""
+        code = finding.code if isinstance(finding, Concept) else str(finding)
+        return self._group_by_finding_code.get(code.strip())
+
+    def tests(self, disease: str) -> list[KBTestEntry]:
+        """Return KB test catalogue entries matching a condition ID, SNOMED code, or disease name."""
+        cond = self.get_condition(disease)
+        target_ids = {disease.strip().lower()}
+        if cond is not None:
+            target_ids.add(cond.condition_id.lower())
+            target_ids.add(cond.snomed_ct.lower())
+            target_ids.add(cond.name.lower())
+
+        return [
+            t
+            for t in self._test_entries
+            if (
+                t.target_condition_id.lower() in target_ids
+                or t.target_disease.lower() in target_ids
+            )
+        ]

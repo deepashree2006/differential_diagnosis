@@ -98,6 +98,25 @@ def test_real_fever_kb_returns_insufficient_evidence_without_inventing_priors_or
     store.close()
 
 
+def test_kb_group_of_and_tests_helpers(project_root: Path) -> None:
+    kb = KnowledgeBase.load(
+        project_root / "kb",
+        schema_path=project_root / "schemas" / "likelihood-ratio.schema.json",
+    )
+    assert kb.group_of(Concept(system="LOCAL", code="LAB-MALARIA-HRP2-RDT", display="HRP2 RDT")) == "malaria_rdt"
+    assert kb.group_of("LAB-THROMBOCYTOPENIA") == "cbc_dengue_pattern"
+    assert kb.group_of("NON_EXISTENT_CODE") is None
+
+    dengue_tests = kb.tests("cond-dengue")
+    assert len(dengue_tests) >= 2
+    ns1 = next(t for t in dengue_tests if t.test_code == "LAB-DENGUE-NS1")
+    assert ns1.sensitivity == pytest.approx(0.66)
+    assert ns1.specificity == pytest.approx(0.979)
+    assert not ns1.clinically_approved
+    # Lookup by disease name also works
+    assert len(kb.tests("Dengue")) == len(dengue_tests)
+
+
 def test_reasoning_blocks_non_checkpoint1_finding_node_even_if_forced_into_store() -> None:
     from tests.reasoning.test_bayesian_engine import (
         _build_synthetic_fixture_kb,

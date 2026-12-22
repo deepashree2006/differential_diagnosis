@@ -220,6 +220,42 @@ class CalculationStep(BaseModel):
     source_ids: list[str] = Field(default_factory=list)
 
 
+class FindingGroupDefinition(BaseModel):
+    """Correlated finding group definition loaded from kb/finding_groups.yaml."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    group_id: str
+    description: str = ""
+    target_conditions: list[str] = Field(default_factory=list)
+    member_findings: list[str] = Field(default_factory=list)
+    combined_lr_available: bool = False
+    rule: str = "max_single_lr"
+    notes: str | None = None
+
+
+class KBTestEntry(BaseModel):
+    """Diagnostic test catalogue row loaded from kb/tests.csv."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    test_code: str
+    test_name: str
+    target_condition_id: str
+    target_disease: str
+    sensitivity: float | None = Field(default=None, ge=0.0, le=1.0)
+    specificity: float | None = Field(default=None, ge=0.0, le=1.0)
+    valid_days: str | None = None
+    cost_inr: float | None = Field(default=None, ge=0.0)
+    invasiveness: str | None = None
+    turnaround_hours: float | None = Field(default=None, ge=0.0)
+    available_here: bool | None = None
+    source_id: str | None = None
+    citation: str = ""
+    clinically_approved: bool = False
+    version: str = "kb-0.1"
+
+
 class BayesianConditionResult(BaseModel):
     """Structured Bayesian output for one condition; never a clinical diagnostic verdict."""
 
